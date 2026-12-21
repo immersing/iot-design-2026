@@ -5,8 +5,29 @@
 // 亮度缩放系数（WS2812 全亮很刺眼，用 25% 左右桌面看着最舒服）
 static constexpr uint8_t BRIGHTNESS_MAX = 64;
 
+// WS2812 帧刷新最小间隔（ms）：给足复位锁存时间，避免无节流狂刷导致灯珠错帧/乱色
+static constexpr uint32_t RGB_REFRESH_INTERVAL_MS = 30UL;
+
+// 缓存上一帧颜色与刷新时间
+static uint8_t  g_lastR = 255;
+static uint8_t  g_lastG = 255;
+static uint8_t  g_lastB = 255;
+static uint32_t g_lastPushMs = 0;
+
 // 兼容 ESP32 Arduino Core 2.x（neopixelWrite）与 3.x（rgbLedWrite）
-static inline void writeWs2812(uint8_t r, uint8_t g, uint8_t b) {
+static inline void writeWs2812(uint8_t r, uint8_t g, uint8_t b, bool force = false) {
+    uint32_t now = millis();
+    if (!force) {
+        // 颜色没变时完全不发帧，释放 CPU 且绝对不干扰 WS2812 锁存
+        if (r == g_lastR && g == g_lastG && b == g_lastB) return;
+        // 颜色变了但距离上次发送不足 30ms 时先等一下
+        if (now - g_lastPushMs < RGB_REFRESH_INTERVAL_MS) return;
+    }
+    g_lastR = r;
+    g_lastG = g;
+    g_lastB = b;
+    g_lastPushMs = now;
+
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
     rgbLedWrite(PIN_RGB_LED, r, g, b);
 #else
@@ -16,18 +37,20 @@ static inline void writeWs2812(uint8_t r, uint8_t g, uint8_t b) {
 
 void rgbInit() {
     pinMode(PIN_RGB_LED, OUTPUT);
-    writeWs2812(0, 0, 0);
+    digitalWrite(PIN_RGB_LED, LOW);
+    delay(2);
+    writeWs2812(0, 0, 0, true);
 }
 
 void rgbSetColor(uint8_t r, uint8_t g, uint8_t b) {
-    writeWs2812(r, g, b);
+    writeWs2812(r, g, b, true);
 }
 
 void rgbFlashWhiteTwice() {
     for (int i = 0; i < 2; i++) {
-        writeWs2812(BRIGHTNESS_MAX, BRIGHTNESS_MAX, BRIGHTNESS_MAX);
+        writeWs2812(BRIGHTNESS_MAX, BRIGHTNESS_MAX, BRIGHTNESS_MAX, true);
         delay(90);
-        writeWs2812(0, 0, 0);
+        writeWs2812(0, 0, 0, true);
         delay(90);
     }
 }
@@ -37,10 +60,10 @@ void rgbUpdate(RgbPattern pattern) {
 
     switch (pattern) {
         case RGB_IDLE: {
-            // 极暗蓝光呼吸（周期 3 秒）：能看出来“上电在线”，又不会打扰空桌
+            // 蓝光呼吸（周期 3 秒）：提升最低亮度方便肉眼一眼确认在线
             float phase = (now % 3000UL) / 3000.0f;
             float wave  = 0.5f - 0.5f * cosf(phase * 2.0f * PI);
-            uint8_t level = static_cast<uint8_t>(2 + wave * 12);
+            uint8_t level = static_cast<uint8_t>(4 + wave * 28);
             writeWs2812(0, 0, level);
             break;
         }
@@ -53,7 +76,7 @@ void rgbUpdate(RgbPattern pattern) {
             // 在座温和提醒（偏暗/坐姿过近）：青蓝灯 0.5Hz 柔和闪烁
             float phase = (now % 2000UL) / 2000.0f;
             float wave  = 0.5f - 0.5f * cosf(phase * 2.0f * PI);
-            uint8_t level = static_cast<uint8_t>(8 + wave * (BRIGHTNESS_MAX - 8));
+            uint8_t level = static_cast<uint8_t>(10 + wave * (BRIGHTNESS_MAX - 10));
             writeWs2812(0, level, level);
             break;
         }
