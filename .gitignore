@@ -31,6 +31,12 @@ Desktop.ini
 *.flv
 *.wmv
 
+# Office temporary lock files
+~$*.docx
+~$*.doc
+~$*.xlsx
+~$*.pptx
+
 # Temporary / local secrets
 .env
 *.local

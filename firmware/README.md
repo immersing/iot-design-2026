@@ -5,30 +5,57 @@
 
 ---
 
-## 1. 开发环境与原生交互 API 速查
+## 1. VS Code 直接上手 4 步指南
 
-> 本机 VS Code 已安装 `PlatformIO IDE` 与 `Serial Monitor`（`v0.13.1`）扩展，一根 Type-C 线完成供电、烧录与双向串口交互。
+> 本机 VS Code 已安装 `PlatformIO IDE`（Core `6.1.18`，已缓存 `espressif32` 平台）与 `Serial Monitor`（`v0.13.1`）扩展，一根 Type-C 线完成供电、烧录与双向串口交互。
 
-| 配置项 / 库 | 设置 / 写法参考 |
-| :--- | :--- |
-| **PlatformIO 配置** | `platform = espressif32`、`framework = arduino`、`board = esp32-s3-devkitc-1` |
-| **WS2812 RGB 灯珠** | `adafruit/Adafruit NeoPixel`（或板载 `neopixelWrite(RGB_PIN, r, g, b)`），引脚 `GPIO48`（部分板卡为 `GPIO38`，领板后一键实测） |
-| **`BOOT` 按键（`GPIO0`）** | `pinMode(0, INPUT_PULLUP);` + 消抖检测，短按切换**演示模式（20s）/ 实际模式（15min）** |
-| **USB 双向串口** | `Serial.begin(115200);`（若用原生 USB 口加 `ARDUINO_USB_CDC_ON_BOOT=1`）；支持输入 `demo` / `real` / `status` / `selftest` |
-| **硬件 I2C（`JS01`）** | `Wire.begin(8, 9);` + `Wire.setTimeOut(50);`（50ms 超时，拔线返回错误码不死机） |
-| **超声波测距（`CB01`）** | `pulseIn(ECHO_PIN, HIGH, 25000UL);`（25ms 超时，约对应 4m 上限，拔线不阻塞） |
-| **光敏采集（`GM01`）** | `analogRead(6);`（`ADC1_CH5`，12 位 `0~4095`） |
-| **微动能量计算（FPU）** | 三轴合成加速度去重力偏差 `|sqrt(ax²+ay²+az²) - g|` 滑动窗口统计，区分写字翻书与静止放书 |
-| **调度与安全兜底** | `millis()` 非阻塞分片调度 + `esp_task_wdt` 硬件看门狗，避免长 `delay()` 与死循环 |
+1. 在 VS Code 中点击 **File → Open Folder...**，打开 **`firmware/deskguard_esp32s3/`** 目录（等待底部状态栏加载完成）。
+2. 点击底部蓝色状态栏里的 **环境名**（如 `env:stage1_board_check`），按需切换 3 个阶段程序：
+   - **`stage1_board_check`**（今天就能插板跑）：零传感器验证板载 WS2812 RGB（`GPIO48` 或 `GPIO38`）、`BOOT` 键、USB 双向串口命令与看门狗；
+   - **`stage1_sensor_tests`**（周二领传感器后先跑）：自动扫描 I2C 总线识别 `JS01` 具体芯片型号，并每 `500ms` 打印三路原始读数；
+   - **`deskguard_main`**（周三/周四主骨架）：FSM 状态机 + 异常检测降级 + 紫灯快闪 + `RECOVERED` 自恢复 + 看门狗。
+3. 点击底部状态栏 **`✓`（Build）** 编译、**`→`（Upload）** 烧录。
+4. 点击 **`Serial Monitor`**（或底部插头图标），选择对应 `COM` 口、波特率 **`115200`**，即可查看实时输出并输入 `demo` / `real` / `status` / `selftest` 指令。
+
+> ⚠️ **如果插板后串口没打印**：ESP32-S3 常见有 `UART` 和 `USB` 两个 Type-C 口；若插在 `USB`（原生 CDC）口，请打开 `platformio.ini` 取消 `build_flags` 两行注释后重新烧录即可。
 
 ---
 
-## 2. 三阶段工程目录规划
+## 2. 工程目录结构
 
-| 目录 | 阶段 | 目标与 ESP32-S3 调试顺序 | 验收标准 |
-| :--- | :--- | :--- | :--- |
-| `01_sensor_tests/` | 周二下午 ~ 周三上午 | ① 点亮板载 WS2812 彩灯并跑通 USB 双向串口与 `BOOT` 键 → ② 分别跑通 `GM01`（ADC）、`CB01`（`pulseIn` 超时测距）、`JS01`（`Wire` 读 ID 与三轴值） | 每个模块单独上电后串口读数稳定、响应变化正确 |
-| `02_local_loop/` | 周三 | 接入 FSM 状态机（`IDLE / STUDYING / AWAY_TIMER / OCCUPY_ALERT`）+ WS2812 彩色编码 + `BOOT`/串口命令切换演示/实际模式 | “采集 → 判断 → 本地彩灯/串口反应”闭环稳定运行 |
-| `03_fault_tolerant/` | 周四 ~ 周五 | 加入异常检测、紫灯降级告警与自恢复：`CB01` 超时/遮挡、`JS01` `Wire` NACK/器件 ID 校验、`GM01` 饱和/卡死与强光限幅、拍桌冲击滤波 + `esp_task_wdt` 看门狗 | 拔线/遮挡/强光/放书欺骗均不死机，紫灯与故障码清晰且撤除干扰后自动恢复 |
+```text
+firmware/
+├── README.md
+├── deskguard_esp32s3/                     # 可直接用 VS Code 打开的 PlatformIO 工程
+│   ├── platformio.ini                     # 3 个环境一键切换配置
+│   ├── include/
+│   │   ├── pins.h                         # 全部引脚集中定义（改脚只改这里）
+│   │   └── config.h                       # 采样节拍、超时保护与待标定阈值
+│   └── src/
+│       ├── common/
+│       │   ├── rgb_indicator.h            # 板载 WS2812 非阻塞灯效封装
+│       │   └── rgb_indicator.cpp
+│       ├── stage1_board_check.cpp         # 阶段 1A：板载自检（免传感器）
+│       ├── stage1_sensor_tests.cpp        # 阶段 1B：I2C 扫芯片 + 单传感器原始值
+│       └── stage2_3_deskguard_main.cpp    # 阶段 2/3：FSM + 异常降级 + 看门狗主骨架
+├── 01_sensor_tests/                       # 历史/实验记录占位
+├── 02_local_loop/
+└── 03_fault_tolerant/
+```
+
+---
+
+## 3. 原生交互 API 速查
+
+| 配置项 / 模块 | 写法参考 |
+| :--- | :--- |
+| **WS2812 RGB 灯珠** | 自动兼容 `rgbLedWrite` / `neopixelWrite`（零外部库依赖），引脚 `GPIO48`（或 `GPIO38`） |
+| **`BOOT` 按键（`GPIO0`）** | `pinMode(0, INPUT_PULLUP);` + 消抖检测，短按切换**演示模式（20s）/ 实际模式（15min）** |
+| **USB 双向串口** | `Serial.begin(115200);`；支持输入 `demo` / `real` / `status` / `selftest`（`stage1_board_check` 另支持 `cycle`） |
+| **硬件 I2C（`JS01`）** | `Wire.begin(8, 9);` + `Wire.setTimeOut(50);`（50ms 超时，拔线返回错误码不死机） |
+| **超声波测距（`CB01`）** | `pulseIn(ECHO_PIN, HIGH, 25000UL);`（25ms 超时，拔线不阻塞） |
+| **光敏采集（`GM01`）** | `analogRead(6);`（`ADC1_CH5`，12 位 `0~4095`） |
+| **微动能量计算（FPU）** | 三轴合成加速度去重力偏差 `|sqrt(ax²+ay²+az²) - 1.0|` |
+| **调度与安全兜底** | `millis()` 非阻塞分片调度 + `esp_task_wdt` 硬件看门狗 |
 
 > **AI 协作提醒**：AI 辅助修改的每一行代码，2 位组员都必须能讲清“为什么这样写”，周五现场会随机抽问逻辑。
