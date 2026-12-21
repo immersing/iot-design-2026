@@ -1,4 +1,4 @@
-# Build & IDE artifacts
+# PlatformIO & ESP32 build artifacts
 .pio/
 build/
 out/
@@ -12,28 +12,11 @@ dist/
 *.lst
 *.exe
 
-# IAR Embedded Workbench for 8051 (CC2530) build/temp artifacts
-# Keep source files (.c, .h) and project configs (.ewp, .eww) tracked
-Debug/
-Release/
-settings/
-Backup*/
-*.dep
-*.r51
-*.d51
-*.a51
-*.pbd
-*.pbi
-*.cout
-*.browse
-
 # IDE & editor settings
 .vscode/
 .idea/
 *.swp
 *.swo
-*.uvoptx
-*.uvguix.*
 
 # OS files
 Thumbs.db
