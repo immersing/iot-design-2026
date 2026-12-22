@@ -24,6 +24,10 @@ constexpr uint8_t PIN_US_ECHO = 5;
 constexpr uint8_t PIN_I2C_SDA = 8;
 constexpr uint8_t PIN_I2C_SCL = 9;
 
+// 2B) 硬件 I2C1（无面包板时直连 AT24Cxx EEPROM，3.3V 供电）
+constexpr uint8_t PIN_I2C1_SDA = 15;
+constexpr uint8_t PIN_I2C1_SCL = 16;
+
 // 3) 光敏传感器 GM01（使用 ADC1_CH5，12 位 0~4095，3.3V 供电）
 constexpr uint8_t PIN_LIGHT_AO = 6;
 

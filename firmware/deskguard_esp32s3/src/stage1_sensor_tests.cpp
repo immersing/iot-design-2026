@@ -21,6 +21,7 @@ static bool g_hasAHT20  = false;
 static bool g_hasBMP280 = false;
 static uint8_t g_bmpAddr = 0x00;
 static uint8_t g_eepromAddr = 0x00;
+static bool    g_eepromOnWire1 = false;
 static uint32_t g_lastPrintMs = 0;
 
 // 读取指定 I2C 设备的单个寄存器（返回是否成功）
@@ -83,6 +84,7 @@ static void scanI2CAndIdentify() {
     g_hasBMP280 = false;
     g_bmpAddr   = 0x00;
     g_eepromAddr = 0x00;
+    g_eepromOnWire1 = false;
 
     int foundCount = 0;
     for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
@@ -131,15 +133,42 @@ static void scanI2CAndIdentify() {
     }
 
     if (foundCount == 0) {
-        Serial.println("[I2C] 未发现任何设备！请检查 VCC(3.3V)/GND/SDA(GPIO8)/SCL(GPIO9) 接线。");
+        Serial.println("[I2C0] 未发现任何设备！请检查 VCC(3.3V)/GND/SDA(GPIO8)/SCL(GPIO9) 接线。");
     } else {
-        Serial.printf("[I2C] 共发现 %d 个设备 | AHT20=%s | BMP280=0x%02X | EEPROM=0x%02X | JS01=%s\n",
+        Serial.printf("[I2C0] 共发现 %d 个设备 | AHT20=%s | BMP280=0x%02X | EEPROM=0x%02X | JS01=%s\n",
                       foundCount,
                       g_hasAHT20 ? "OK" : "NO",
                       g_bmpAddr,
                       g_eepromAddr,
                       g_detectedAccelName);
         if (g_hasAHT20) initAHT20();
+    }
+
+    // 再扫描硬件 I2C1 (SDA=GPIO15, SCL=GPIO16)
+    Serial.printf("[I2C1] 引脚电平检查(上拉后): SDA(GPIO%u)=%d, SCL(GPIO%u)=%d\n",
+                  PIN_I2C1_SDA, digitalRead(PIN_I2C1_SDA),
+                  PIN_I2C1_SCL, digitalRead(PIN_I2C1_SCL));
+    Serial.println("[I2C1] 开始扫描硬件 I2C1 (SDA=GPIO15, SCL=GPIO16, 10kHz)...");
+    int found1 = 0;
+    for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
+        Wire1.beginTransmission(addr);
+        if (Wire1.endTransmission() == 0) {
+            found1++;
+            Serial.printf("  -> [I2C1] 发现设备地址: 0x%02X", addr);
+            if (addr >= 0x50 && addr <= 0x57) {
+                if (g_eepromAddr == 0x00) {
+                    g_eepromAddr = addr;
+                    g_eepromOnWire1 = true;
+                }
+                Serial.print("  [识别为 AT24Cxx EEPROM 存储器]");
+            }
+            Serial.println();
+        }
+    }
+    if (found1 == 0) {
+        Serial.println("[I2C1] 10kHz 仍未发现设备！");
+    } else {
+        Serial.printf("[I2C1] 共发现 %d 个设备\n", found1);
     }
 }
 
@@ -170,6 +199,11 @@ void setup() {
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
     Wire.setTimeOut(I2C_TIMEOUT_MS);
+
+    pinMode(PIN_I2C1_SDA, INPUT_PULLUP);
+    pinMode(PIN_I2C1_SCL, INPUT_PULLUP);
+    Wire1.begin(PIN_I2C1_SDA, PIN_I2C1_SCL, 10000UL);  // 10kHz 低速兼容无外部上拉小板
+    Wire1.setTimeOut(I2C_TIMEOUT_MS);
 
     Serial.println("\n=== DeskGuard · 单传感器测试与 I2C 自动侦察 (Stage 1B) ===");
     Serial.println("串口输入 'scan' 可随时重新扫描 I2C 总线");
@@ -207,9 +241,11 @@ void loop() {
             }
         }
         if (g_eepromAddr != 0x00) {
-            Wire.beginTransmission(g_eepromAddr);
-            Serial.printf(" | AT24Cxx(0x%02X): %s", g_eepromAddr,
-                          Wire.endTransmission() == 0 ? "ONLINE" : "OFFLINE");
+            TwoWire& bus = g_eepromOnWire1 ? Wire1 : Wire;
+            bus.beginTransmission(g_eepromAddr);
+            Serial.printf(" | AT24Cxx(0x%02X,%s): %s", g_eepromAddr,
+                          g_eepromOnWire1 ? "I2C1" : "I2C0",
+                          bus.endTransmission() == 0 ? "ONLINE" : "OFFLINE");
         }
         if (g_detectedAccelAddr != 0x00) {
             Wire.beginTransmission(g_detectedAccelAddr);
