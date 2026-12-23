@@ -11,6 +11,7 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <math.h>
 #include "pins.h"
 #include "config.h"
 #include "common/rgb_indicator.h"
@@ -123,10 +124,18 @@ static void scanI2CAndIdentify() {
                 g_detectedAccelAddr = addr;
                 g_detectedAccelName = "LIS3DH (WHO_AM_I=0x33)";
                 Serial.print("  [识别为 LIS3DH 三轴加速度]");
-            } else if ((addr == 0x1C || addr == 0x1D) && readI2CReg(addr, 0x0D, id) && id == 0x2A) {
-                g_detectedAccelAddr = addr;
-                g_detectedAccelName = "MMA8452Q (WHO_AM_I=0x2A)";
-                Serial.print("  [识别为 MMA8452Q 三轴加速度]");
+            } else if ((addr == 0x1C || addr == 0x1D) && readI2CReg(addr, 0x0D, id)) {
+                if (id == 0x1A) {
+                    g_detectedAccelAddr = addr;
+                    g_detectedAccelName = "MMA8451 (WHO_AM_I=0x1A)";
+                    Serial.print("  [识别为 MMA8451 三轴加速度]");
+                } else if (id == 0x2A) {
+                    g_detectedAccelAddr = addr;
+                    g_detectedAccelName = "MMA8452Q (WHO_AM_I=0x2A)";
+                    Serial.print("  [识别为 MMA8452Q 三轴加速度]");
+                } else {
+                    Serial.printf("  [0x%02X WHO_AM_I=0x%02X]", addr, id);
+                }
             }
             Serial.println();
         }
@@ -142,6 +151,13 @@ static void scanI2CAndIdentify() {
                       g_eepromAddr,
                       g_detectedAccelName);
         if (g_hasAHT20) initAHT20();
+        if (g_detectedAccelAddr == 0x1C || g_detectedAccelAddr == 0x1D) {
+            // 唤醒 MMA8451/8452进入 Active 模式（CTRL_REG1 0x2A = 0x01，默认 ±2g）
+            Wire.beginTransmission(g_detectedAccelAddr);
+            Wire.write(0x2A);
+            Wire.write(0x01);
+            Wire.endTransmission();
+        }
     }
 
     // 再扫描硬件 I2C1 (SDA=GPIO15, SCL=GPIO16)
@@ -249,8 +265,20 @@ void loop() {
         }
         if (g_detectedAccelAddr != 0x00) {
             Wire.beginTransmission(g_detectedAccelAddr);
-            Serial.printf(" | JS01(0x%02X): %s", g_detectedAccelAddr,
-                          Wire.endTransmission() == 0 ? "ONLINE" : "OFFLINE");
+            Wire.write(0x01);
+            if (Wire.endTransmission(false) == 0 && Wire.requestFrom(static_cast<int>(g_detectedAccelAddr), 6) == 6) {
+                uint8_t d[6];
+                for (int i = 0; i < 6; i++) d[i] = Wire.read();
+                int16_t rx = static_cast<int16_t>((d[0] << 8) | d[1]) >> 2;
+                int16_t ry = static_cast<int16_t>((d[2] << 8) | d[3]) >> 2;
+                int16_t rz = static_cast<int16_t>((d[4] << 8) | d[5]) >> 2;
+                float ax = rx / 4096.0f, ay = ry / 4096.0f, az = rz / 4096.0f;
+                float vib = fabsf(sqrtf(ax * ax + ay * ay + az * az) - 1.0f);
+                Serial.printf(" | JS01(0x%02X): ONLINE xyz=(%.2f,%.2f,%.2f) vib=%.3fg",
+                              g_detectedAccelAddr, ax, ay, az, vib);
+            } else {
+                Serial.printf(" | JS01(0x%02X): OFFLINE", g_detectedAccelAddr);
+            }
         }
         Serial.println();
 
