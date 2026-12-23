@@ -168,10 +168,13 @@ class SerialHub:
                     s = serial.Serial()
                     s.port = self.port_name
                     s.baudrate = self.baudrate
-                    s.dtr = True
-                    s.rts = False
                     s.timeout = 0.25
                     s.open()
+                    # 在打开后拉高 DTR 唤醒 ESP32-S3 原生 USB CDC 输出
+                    s.rts = False
+                    s.dtr = False
+                    time.sleep(0.05)
+                    s.dtr = True
                     with self.lock:
                         self.ser = s
                         self.latest_state["connected"] = True

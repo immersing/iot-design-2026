@@ -723,6 +723,16 @@
   if (location.protocol.startsWith("http")) {
     connectSSE();
     refreshPorts();
+    // 轮询兜底：每 500ms 同步一次 /api/state，防止 SSE 偶发断开不同步
+    setInterval(async () => {
+      try {
+        const r = await fetch("/api/state");
+        if (r.ok) {
+          Object.assign(state, await r.json());
+          updateUI();
+        }
+      } catch (_) {}
+    }, 500);
   } else {
     appendLog("[INFO] 当前以本地静态文件打开，已自动启用沙盘推演模式；运行 web/server.py 可实时连接串口。");
     toggleSimMode();
