@@ -1,0 +1,326 @@
+"""
+DeskGuard 本地 USB 串口 -> Web 可视化监控桥接服务
+仅依赖 Python 标准库 + pyserial（使用 PlatformIO 自带 Python 即可直接运行，无需联网装包）。
+用法：
+  python server.py --port COM10 --http-port 8765
+"""
+
+import argparse
+import json
+import queue
+import re
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import serial
+import serial.tools.list_ports
+
+WEB_DIR = Path(__file__).resolve().parent
+
+# 解析 stage1_sensor_tests 和 deskguard_main 串口日志的正则
+RE_RAW = re.compile(
+    r"\[RAW\]\s*CB01:\s*([-\d.]+)cm\((\d+)us\)\s*\|\s*GM01:\s*(\d+)/4095"
+    r"(?:\s*\|\s*ZY01_P2P:\s*(\d+)\(avg=(\d+)\))?"
+    r"(?:\s*\|\s*AHT20:\s*([-\d.]+)C\s*/\s*([-\d.]+)%RH)?"
+    r"(?:.*?JS01\(0x[0-9A-Fa-f]+\):\s*(ONLINE|OFFLINE)(?:\s*xyz=\(([-\d.]+),([-\d.]+),([-\d.]+)\)\s*vib=([-\d.]+)g)?)?"
+)
+RE_MAIN = re.compile(
+    r"\[(IDLE|STUDYING|AWAY_TIMER|OCCUPY_ALERT|FAULT_DEGRADED)\]\s*dist=([-\d.]+)cm\s*\|\s*vib=([-\d.]+)g\s*\|\s*light=(\d+)\s*\|\s*mode=(DEMO|REAL)"
+)
+
+
+class SerialHub:
+    def __init__(self, port_name: str, baudrate: int = 115200):
+        self.port_name = port_name
+        self.baudrate = baudrate
+        self.ser = None
+        self.lock = threading.Lock()
+        self.clients = []
+        self.latest_state = {
+            "connected": False,
+            "port": port_name,
+            "baudrate": baudrate,
+            "fsm_state": "MONITOR",
+            "mode": "DEMO",
+            "dist_cm": -1.0,
+            "dist_us": 0,
+            "light_raw": 3500,
+            "noise_p2p": 0,
+            "noise_avg": 0,
+            "temp_c": None,
+            "hum_pct": None,
+            "js_online": False,
+            "ax": 0.0,
+            "ay": 0.0,
+            "az": -1.0,
+            "vib_g": 0.0,
+            "warn_light": False,
+            "warn_posture": False,
+            "last_line": "",
+            "ts": time.time(),
+        }
+        self._stop = False
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stop = True
+        with self.lock:
+            if self.ser and self.ser.is_open:
+                self.ser.close()
+
+    def add_client(self) -> queue.Queue:
+        q = queue.Queue(maxsize=50)
+        with self.lock:
+            self.clients.append(q)
+        return q
+
+    def remove_client(self, q: queue.Queue):
+        with self.lock:
+            if q in self.clients:
+                self.clients.remove(q)
+
+    def broadcast(self, event_type: str, payload: dict):
+        msg = f"event: {event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+        with self.lock:
+            dead = []
+            for q in self.clients:
+                try:
+                    q.put_nowait(msg)
+                except queue.Full:
+                    dead.append(q)
+            for q in dead:
+                self.clients.remove(q)
+
+    def send_command(self, cmd: str) -> bool:
+        with self.lock:
+            if not (self.ser and self.ser.is_open):
+                return False
+            self.ser.write((cmd.strip() + "\n").encode("utf-8"))
+            self.ser.flush()
+        self.broadcast("log", {"line": f">>> [CMD] {cmd.strip()}", "ts": time.time()})
+        return True
+
+    def switch_port(self, new_port: str):
+        with self.lock:
+            self.port_name = new_port
+            if self.ser and self.ser.is_open:
+                self.ser.close()
+                self.ser = None
+            self.latest_state["port"] = new_port
+            self.latest_state["connected"] = False
+        self.broadcast("state", self.latest_state)
+
+    def _parse_line(self, line: str):
+        self.latest_state["last_line"] = line
+        self.latest_state["ts"] = time.time()
+
+        m = RE_RAW.search(line)
+        if m:
+            self.latest_state["dist_cm"] = float(m.group(1))
+            self.latest_state["dist_us"] = int(m.group(2))
+            self.latest_state["light_raw"] = int(m.group(3))
+            if m.group(4) is not None:
+                self.latest_state["noise_p2p"] = int(m.group(4))
+                self.latest_state["noise_avg"] = int(m.group(5))
+            if m.group(6) is not None:
+                self.latest_state["temp_c"] = float(m.group(6))
+                self.latest_state["hum_pct"] = float(m.group(7))
+            if m.group(8) is not None:
+                self.latest_state["js_online"] = (m.group(8) == "ONLINE")
+                if m.group(9) is not None:
+                    self.latest_state["ax"] = float(m.group(9))
+                    self.latest_state["ay"] = float(m.group(10))
+                    self.latest_state["az"] = float(m.group(11))
+                    self.latest_state["vib_g"] = float(m.group(12))
+            self.broadcast("state", self.latest_state)
+            return
+
+        m2 = RE_MAIN.search(line)
+        if m2:
+            self.latest_state["fsm_state"] = m2.group(1)
+            self.latest_state["dist_cm"] = float(m2.group(2))
+            self.latest_state["vib_g"] = float(m2.group(3))
+            self.latest_state["light_raw"] = int(m2.group(4))
+            self.latest_state["mode"] = m2.group(5)
+            self.latest_state["warn_light"] = ("WARN_LIGHT" in line)
+            self.latest_state["warn_posture"] = ("WARN_POSTURE" in line)
+            self.broadcast("state", self.latest_state)
+            return
+
+        if "[MODE]" in line:
+            if "DEMO" in line:
+                self.latest_state["mode"] = "DEMO"
+            elif "REAL" in line:
+                self.latest_state["mode"] = "REAL"
+            self.broadcast("state", self.latest_state)
+
+    def _loop(self):
+        while not self._stop:
+            if self.ser is None or not self.ser.is_open:
+                try:
+                    s = serial.Serial()
+                    s.port = self.port_name
+                    s.baudrate = self.baudrate
+                    s.dtr = True
+                    s.rts = False
+                    s.timeout = 0.25
+                    s.open()
+                    with self.lock:
+                        self.ser = s
+                        self.latest_state["connected"] = True
+                    self.broadcast("state", self.latest_state)
+                    self.broadcast("log", {"line": f"[SYS] 已连接串口 {self.port_name} @ {self.baudrate}", "ts": time.time()})
+                except Exception:
+                    with self.lock:
+                        self.latest_state["connected"] = False
+                    time.sleep(1.5)
+                    continue
+
+            try:
+                raw = self.ser.readline()
+                if raw:
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if line:
+                        self._parse_line(line)
+                        self.broadcast("log", {"line": line, "ts": time.time()})
+            except Exception as exc:
+                with self.lock:
+                    if self.ser:
+                        try:
+                            self.ser.close()
+                        except Exception:
+                            pass
+                        self.ser = None
+                    self.latest_state["connected"] = False
+                self.broadcast("state", self.latest_state)
+                self.broadcast("log", {"line": f"[SYS] 串口断开 ({exc})，1.5s 后重连...", "ts": time.time()})
+                time.sleep(1.5)
+
+
+HUB: SerialHub = None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        return  # Keep console clean
+
+    def _send_json(self, data: dict, status=HTTPStatus.OK):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path in ("/", "/index.html"):
+            html = (WEB_DIR / "index.html").read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+            return
+
+        if parsed.path == "/api/state":
+            self._send_json(HUB.latest_state)
+            return
+
+        if parsed.path == "/api/ports":
+            ports = [{"device": p.device, "desc": p.description} for p in serial.tools.list_ports.comports()]
+            self._send_json({"ports": ports, "current": HUB.port_name})
+            return
+
+        if parsed.path == "/api/stream":
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+
+            q = HUB.add_client()
+            try:
+                init_msg = f"event: state\ndata: {json.dumps(HUB.latest_state, ensure_ascii=False)}\n\n"
+                self.wfile.write(init_msg.encode("utf-8"))
+                self.wfile.flush()
+                while True:
+                    try:
+                        msg = q.get(timeout=10.0)
+                        self.wfile.write(msg.encode("utf-8"))
+                        self.wfile.flush()
+                    except queue.Empty:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+            except Exception:
+                pass
+            finally:
+                HUB.remove_client(q)
+            return
+
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception:
+            payload = {}
+
+        if parsed.path == "/api/cmd":
+            cmd = str(payload.get("cmd", "")).strip()
+            if not cmd:
+                self._send_json({"ok": False, "error": "empty cmd"}, HTTPStatus.BAD_REQUEST)
+                return
+            ok = HUB.send_command(cmd)
+            self._send_json({"ok": ok})
+            return
+
+        if parsed.path == "/api/port":
+            port = str(payload.get("port", "")).strip()
+            if port:
+                HUB.switch_port(port)
+                self._send_json({"ok": True, "port": port})
+                return
+            self._send_json({"ok": False, "error": "empty port"}, HTTPStatus.BAD_REQUEST)
+            return
+
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+
+def main():
+    global HUB
+    parser = argparse.ArgumentParser(description="DeskGuard Local Serial-to-Web Bridge")
+    parser.add_argument("--port", default="COM10", help="ESP32-S3 COM port (default: COM10)")
+    parser.add_argument("--baud", type=int, default=115200, help="Baudrate (default: 115200)")
+    parser.add_argument("--http-port", type=int, default=8765, help="Web UI port (default: 8765)")
+    args = parser.parse_args()
+
+    HUB = SerialHub(args.port, args.baud)
+    HUB.start()
+
+    server = ThreadingHTTPServer(("127.0.0.1", args.http_port), Handler)
+    print(f"[DeskGuard Web] 监控界面已启动: http://127.0.0.1:{args.http_port}")
+    print(f"[DeskGuard Web] 正在监听串口: {args.port} @ {args.baud}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        HUB.stop()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

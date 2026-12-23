@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeskGuard · 自习空间与座椅数字孪生监控台（第2组）</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111a2e;
+      --panel-2: #17233c;
+      --border: #253555;
+      --text: #e6edf7;
+      --muted: #8ea0bd;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+      --cyan: #06b6d4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      background: radial-gradient(circle at top left, #15223d, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 14px 18px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 18px;
+      margin-bottom: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-dot {
+      width: 14px; height: 14px; border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+    .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.3px; }
+    .brand p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .conn-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 11px; border-radius: 999px;
+      font-size: 12px; font-weight: 600;
+      background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .pill .led { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+    .pill.ok .led { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    select, button {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 11px; font-size: 12.5px; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); background: #1c2c4c; }
+    button.primary { background: #0284c7; border-color: #38bdf8; font-weight: 600; }
+    button.primary:hover { background: #0369a1; }
+    button.warn { background: #9a3412; border-color: #f59e0b; }
+    button.active { background: #15803d; border-color: #22c55e; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 1080px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .card-title { font-size: 14.5px; font-weight: 700; color: #f1f5f9; }
+    .card-sub { font-size: 12px; color: var(--muted); }
+
+    /* 2.5D Canvas & 3D Attitude */
+    .stage-wrap { position: relative; }
+    #sceneCanvas {
+      width: 100%; height: 430px; display: block;
+      border-radius: 10px;
+      background: #090f1d;
+      border: 1px solid #1e2d4a;
+    }
+    .hud-overlay {
+      position: absolute; top: 12px; left: 12px;
+      display: flex; flex-direction: column; gap: 6px;
+      pointer-events: none;
+    }
+    .state-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      font-size: 13px; font-weight: 700;
+      backdrop-filter: blur(4px);
+    }
+    .cube-overlay {
+      position: absolute; right: 12px; bottom: 12px;
+      width: 148px; height: 158px;
+      background: rgba(15, 23, 42, 0.86);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px;
+      display: flex; flex-direction: column; align-items: center;
+    }
+    .cube-overlay span { font-size: 11px; color: var(--muted); }
+    #cubeCanvas { width: 128px; height: 124px; display: block; }
+
+    /* Sensor cards */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .metric {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .metric-label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+    .metric-val { font-size: 22px; font-weight: 700; margin: 4px 0 2px; color: #f8fafc; }
+    .metric-desc { font-size: 11.5px; color: #9fb0cb; }
+    .bar-track {
+      height: 6px; background: #0b1222; border-radius: 4px; overflow: hidden; margin-top: 6px;
+    }
+    .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s ease; }
+
+    /* Waveform */
+    #waveCanvas {
+      width: 100%; height: 110px; display: block;
+      background: #090f1d; border: 1px solid #1e2d4a; border-radius: 8px;
+      margin-bottom: 12px;
+    }
+
+    /* Controls & Sim */
+    .ctrl-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .sim-box {
+      background: var(--panel-2);
+      border: 1px dashed #334a73;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }
+    .sim-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 14px; margin-top: 8px;
+    }
+    .sim-item label { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; }
+    .sim-item input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+    /* Terminal */
+    .term {
+      background: #060a14;
+      border: 1px solid #1e2d4a;
+      border-radius: 8px;
+      padding: 8px 10px;
+      height: 155px;
+      overflow-y: auto;
+      font-family: Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #a5f3fc;
+    }
+    .term-input { display: flex; gap: 6px; margin-top: 8px; }
+    .term-input input {
+      flex: 1; background: #090f1d; color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 10px; font-size: 12px; font-family: Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-dot" id="topDot"></div>
+      <div>
+        <h1>DeskGuard · 自习空间与座椅数字孪生监控台</h1>
+        <p>第2组（黄庭跃、廖伟杰）· ESP32-S3 本地 USB 串口实时监控与控制（不上云）</p>
+      </div>
+    </div>
+    <div class="conn-bar">
+      <div class="pill" id="connPill"><span class="led"></span><span id="connText">未连接串口</span></div>
+      <select id="portSelect" title="选择串口"><option value="COM10">COM10</option></select>
+      <button onclick="refreshPorts()">刷新串口</button>
+      <button id="simToggleBtn" onclick="toggleSimMode()">模拟演练：关</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- Left: 2.5D Seat & Study Space Model + Live Waveform -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">自习空间与座椅 2.5D 实时状态模型</span>
+        <span class="card-sub">随光照 / 微动 / 噪音 / 温湿度与座位状态实时联动</span>
+      </div>
+      <div class="stage-wrap">
+        <canvas id="sceneCanvas" width="840" height="460"></canvas>
+        <div class="hud-overlay">
+          <div class="state-badge" id="stateBadge">● 当前状态：MONITOR（实时侦测中）</div>
+          <div class="state-badge" id="envBadge" style="font-weight:500;font-size:12px;">环境提示：等待传感器数据...</div>
+        </div>
+        <div class="cube-overlay">
+          <span>JS01 三轴姿态 (3D)</span>
+          <canvas id="cubeCanvas" width="128" height="124"></canvas>
+          <span id="xyzText">x:0.00 y:0.00 z:-1.00</span>
+        </div>
+      </div>
+
+      <div class="card-head" style="margin-top:12px;">
+        <span class="card-title">微动能量 (JS01) &amp; 噪音波动 (ZY01) 实时曲线</span>
+        <span class="card-sub">绿线=去重力微动 vib(g) | 橙线=噪音峰峰值</span>
+      </div>
+      <canvas id="waveCanvas" width="840" height="110"></canvas>
+
+      <div class="ctrl-row">
+        <button class="primary" onclick="sendCmd('scan')">🔍 扫描 I2C 总线 (scan)</button>
+        <button onclick="sendCmd('demo')">⏱ 切演示模式 20s (demo)</button>
+        <button onclick="sendCmd('real')">🕒 切实际模式 15m (real)</button>
+        <button onclick="sendCmd('status')">📊 查询状态 (status)</button>
+        <button onclick="sendCmd('selftest')">🩺 传感器自检 (selftest)</button>
+      </div>
+    </div>
+
+    <!-- Right: Metrics, Simulation Controls, Serial Terminal -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">多传感器实时遥测面板</span>
+        <span class="card-sub" id="modeBadge">模式：DEMO</span>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric">
+          <div class="metric-label"><span>JS01 三轴微动 (MMA8451)</span><span id="jsStatusTag">--</span></div>
+          <div class="metric-val" id="valVib">0.000 g</div>
+          <div class="metric-desc" id="descVib">静止底噪约 0.01g，阈值 &ge; 0.08g</div>
+          <div class="bar-track"><div class="bar-fill" id="barVib"></div></div>
+        </div>
+
+        <div class="metric">
+          <div class="metric-label"><span>ZY01 噪音峰峰值</span><span>GPIO7</span></div>
+          <div class="metric-val" id="valNoise">0</div>
+          <div class="metric-desc" id="descNoise">安静 ~210，说话/拍手飙升</div>
+          <div class="bar-track"><div class="bar-fill" id="barNoise" style="background:var(--amber);"></div></div>
+        </div>
+
+        <div class="metric">
+          <div class="metric-label"><span>GM01 桌面光照</span><span>GPIO6</span></div>
+          <div class="metric-val" id="valLight">--</div>
+          <div class="metric-desc" id="descLight">开关量/光照检测护眼状态</div>
+          <div class="bar-track"><div class="bar-fill" id="barLight" style="background:var(--cyan);"></div></div>
+        </div>
+
+        <div class="metric">
+          <div class="metric-label"><span>AHT20 微环境温湿度</span><span>0x38</span></div>
+          <div class="metric-val" id="valEnv">-- &deg;C</div>
+          <div class="metric-desc" id="descEnv">湿度：-- %RH</div>
+          <div class="bar-track"><div class="bar-fill" id="barEnv" style="background:var(--green);"></div></div>
+        </div>
+
+        <div class="metric">
+          <div class="metric-label"><span>占位 / 距离检测</span><span>CS01/红外</span></div>
+          <div class="metric-val" id="valDist">-- cm</div>
+          <div class="metric-desc" id="descDist">未接或超时显示 -1.0cm</div>
+          <div class="bar-track"><div class="bar-fill" id="barDist"></div></div>
+        </div>
+
+        <div class="metric">
+          <div class="metric-label"><span>WS2812 板载灯效映射</span><span>GPIO48</span></div>
+          <div class="metric-val" id="valRgb" style="font-size:16px;padding-top:4px;">待机</div>
+          <div class="metric-desc" id="descRgb">真实同步座椅空间状态色</div>
+          <div class="bar-track"><div class="bar-fill" id="barRgb" style="width:100%;"></div></div>
+        </div>
+      </div>
+
+      <!-- Offline / Demo Override Panel -->
+      <div class="sim-box">
+        <div class="card-head" style="margin-bottom:2px;">
+          <span class="card-title" style="font-size:13px;">状态与模型沙盘推演（可点击下方状态或开启模拟演练）</span>
+        </div>
+        <div class="ctrl-row" style="margin-top:6px;margin-bottom:4px;">
+          <button onclick="forceViewState('IDLE')">空闲(微蓝)</button>
+          <button onclick="forceViewState('STUDYING')">学习中(绿)</button>
+          <button onclick="forceViewState('WARN_LIGHT')">护眼提醒(青)</button>
+          <button onclick="forceViewState('AWAY_TIMER')">暂离(黄)</button>
+          <button onclick="forceViewState('OCCUPY_ALERT')">占座(红)</button>
+          <button onclick="forceViewState('FAULT_DEGRADED')">故障(紫)</button>
+          <button onclick="forceViewState(null)">恢复真实数据</button>
+        </div>
+        <div class="sim-grid" id="simSliders" style="display:none;">
+          <div class="sim-item">
+            <label><span>模拟微动 (g)</span><span id="simVibTxt">0.02</span></label>
+            <input type="range" min="0" max="0.8" step="0.01" value="0.02" oninput="simData.vib_g=parseFloat(this.value);document.getElementById('simVibTxt').textContent=this.value;">
+          </div>
+          <div class="sim-item">
+            <label><span>模拟噪音 P2P</span><span id="simNoiseTxt">220</span></label>
+            <input type="range" min="0" max="2500" step="10" value="220" oninput="simData.noise_p2p=parseInt(this.value);document.getElementById('simNoiseTxt').textContent=this.value;">
+          </div>
+          <div class="sim-item">
+            <label><span>模拟桌面距离 (cm)</span><span id="simDistTxt">45</span></label>
+            <input type="range" min="1" max="120" step="1" value="45" oninput="simData.dist_cm=parseFloat(this.value);document.getElementById('simDistTxt').textContent=this.value;">
+          </div>
+          <div class="sim-item">
+            <label><span>模拟光照 (0~4095)</span><span id="simLightTxt">3000</span></label>
+            <input type="range" min="0" max="4095" step="50" value="3000" oninput="simData.light_raw=parseInt(this.value);document.getElementById('simLightTxt').textContent=this.value;">
+          </div>
+        </div>
+      </div>
+
+      <div class="card-head" style="margin-bottom:6px;">
+        <span class="card-title" style="font-size:13px;">USB 串口实时日志</span>
+        <button style="padding:3px 8px;font-size:11px;" onclick="document.getElementById('termBox').innerHTML=''">清空</button>
+      </div>
+      <div class="term" id="termBox"></div>
+      <div class="term-input">
+        <input id="cmdInput" placeholder="输入串口命令（如 scan / demo / real / status），按回车发送..." onkeydown="if(event.key==='Enter')sendInputCmd()" />
+        <button class="primary" onclick="sendInputCmd()">发送</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const state = {
+    connected: false,
+    port: "COM10",
+    fsm_state: "MONITOR",
+    mode: "DEMO",
+    dist_cm: -1.0,
+    light_raw: 3495,
+    noise_p2p: 210,
+    temp_c: 23.6,
+    hum_pct: 53.0,
+    js_online: false,
+    ax: 0.0, ay: -0.32, az: -0.94,
+    vib_g: 0.01,
+    warn_light: false,
+    warn_posture: false,
+  };
+
+  let simMode = false;
+  let forcedState = null;
+  const simData = {
+    vib_g: 0.02, noise_p2p: 220, dist_cm: 45, light_raw: 3000,
+    temp_c: 24.0, hum_pct: 52.0, ax: 0.0, ay: 0.0, az: -1.0
+  };
+
+  const vibHistory = new Array(90).fill(0);
+  const noiseHistory = new Array(90).fill(0);
+
+  function effectiveData() {
+    const d = simMode ? { ...state, ...simData, js_online: true } : { ...state };
+    if (forcedState) {
+      d.fsm_state = forcedState;
+      if (forcedState === "WARN_LIGHT") { d.fsm_state = "STUDYING"; d.warn_light = true; }
+    } else if (d.fsm_state === "MONITOR") {
+      // Derive visual state automatically when running stage1_sensor_tests
+      if (d.dist_cm > 0 && d.dist_cm < 5) d.fsm_state = "FAULT_DEGRADED";
+      else if (d.vib_g >= 0.08) d.fsm_state = "STUDYING";
+      else if (d.dist_cm > 0 && d.dist_cm <= 80) d.fsm_state = "AWAY_TIMER";
+      else d.fsm_state = "IDLE";
+    }
+    return d;
+  }
+
+  function stateVisual(d) {
+    if (d.fsm_state === "FAULT_DEGRADED") return { label: "FAULT_DEGRADED · 传感器异常", color: "#a855f7", rgbTxt: "紫灯 4Hz 快闪" };
+    if (d.fsm_state === "OCCUPY_ALERT")   return { label: "OCCUPY_ALERT · 疑似长期占座", color: "#ef4444", rgbTxt: "红灯 4Hz 快闪" };
+    if (d.fsm_state === "AWAY_TIMER")     return { label: "AWAY_TIMER · 暂离保留倒计时", color: "#f59e0b", rgbTxt: "黄灯 1Hz 慢闪" };
+    if (d.fsm_state === "STUDYING") {
+      if (d.warn_light || d.warn_posture) return { label: "STUDYING · 在座提醒(偏暗/过近)", color: "#06b6d4", rgbTxt: "青蓝灯柔和慢闪" };
+      return { label: "STUDYING · 真人正常学习中", color: "#22c55e", rgbTxt: "绿灯常亮" };
+    }
+    return { label: "IDLE · 座位空闲", color: "#38bdf8", rgbTxt: "微弱蓝光呼吸" };
+  }
+
+  function appendLog(line) {
+    const box = document.getElementById("termBox");
+    const div = document.createElement("div");
+    div.textContent = line;
+    box.appendChild(div);
+    while (box.children.length > 140) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function updateUI() {
+    const d = effectiveData();
+    const vis = stateVisual(d);
+
+    const pill = document.getElementById("connPill");
+    pill.classList.toggle("ok", state.connected);
+    document.getElementById("connText").textContent = state.connected ? `已连接 ${state.port}` : "未连接串口";
+    document.getElementById("modeBadge").textContent = `模式：${d.mode}`;
+
+    const sb = document.getElementById("stateBadge");
+    sb.textContent = `● ${vis.label}`;
+    sb.style.borderColor = vis.color;
+    sb.style.color = vis.color;
+    document.getElementById("topDot").style.background = vis.color;
+    document.getElementById("topDot").style.boxShadow = `0 0 12px ${vis.color}`;
+
+    const envMsgs = [];
+    if (d.noise_p2p > 600) envMsgs.push("周围偏吵");
+    if (d.temp_c !== null && d.temp_c >= 28) envMsgs.push("温度偏高");
+    if (d.light_raw < 1200) envMsgs.push("光照偏暗");
+    document.getElementById("envBadge").textContent =
+      "微环境：" + (envMsgs.length ? envMsgs.join(" / ") : "温湿度与声学环境良好");
+
+    document.getElementById("jsStatusTag").textContent = d.js_online ? "ONLINE" : "OFFLINE";
+    document.getElementById("valVib").textContent = `${d.vib_g.toFixed(3)} g`;
+    document.getElementById("barVib").style.width = `${Math.min(100, (d.vib_g / 0.5) * 100)}%`;
+
+    document.getElementById("valNoise").textContent = `${d.noise_p2p}`;
+    document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / 2000) * 100)}%`;
+
+    document.getElementById("valLight").textContent = `${d.light_raw} / 4095`;
+    document.getElementById("descLight").textContent = d.light_raw > 2000 ? "当前状态：高电平" : "当前状态：低电平";
+    document.getElementById("barLight").style.width = `${Math.min(100, (d.light_raw / 4095) * 100)}%`;
+
+    document.getElementById("valEnv").textContent = d.temp_c !== null ? `${d.temp_c.toFixed(1)} °C` : "-- °C";
+    document.getElementById("descEnv").textContent = d.hum_pct !== null ? `湿度：${d.hum_pct.toFixed(1)} %RH` : "湿度：-- %RH";
+    document.getElementById("barEnv").style.width = d.hum_pct !== null ? `${Math.min(100, d.hum_pct)}%` : "0%";
+
+    document.getElementById("valDist").textContent = d.dist_cm >= 0 ? `${d.dist_cm.toFixed(1)} cm` : "未接 (-1)";
+    document.getElementById("barDist").style.width = d.dist_cm >= 0 ? `${Math.min(100, (d.dist_cm / 100) * 100)}%` : "0%";
+
+    document.getElementById("valRgb").textContent = vis.rgbTxt;
+    document.getElementById("valRgb").style.color = vis.color;
+    document.getElementById("barRgb").style.background = vis.color;
+    document.getElementById("xyzText").textContent = `x:${d.ax.toFixed(2)} y:${d.ay.toFixed(2)} z:${d.az.toFixed(2)}`;
+  }
+
+  // ==================== 2.5D Isometric Study Desk & Seat Model ====================
+  function drawScene(tMs) {
+    const canvas = document.getElementById("sceneCanvas");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width, H = canvas.height;
+    const d = effectiveData();
+    const vis = stateVisual(d);
+
+    ctx.clearRect(0, 0, W, H);
+
+    // Ambient lighting based on GM01
+    const lightNorm = Math.max(0.2, Math.min(1.0, d.light_raw / 4095));
+    const grad = ctx.createRadialGradient(W * 0.5, H * 0.4, 30, W * 0.5, H * 0.5, 480);
+    grad.addColorStop(0, `rgba(30, 58, 108, ${0.25 + 0.35 * lightNorm})`);
+    grad.addColorStop(1, "#080e1b");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Isometric projection helper (center at cx, cy)
+    const cx = W * 0.48, cy = H * 0.56;
+    const shake = Math.min(6, d.vib_g * 14) * Math.sin(tMs * 0.05);
+    const iso = (x, y, z = 0) => [
+      cx + (x - y) * 0.866 + (z > 10 ? shake * 0.4 : 0),
+      cy + (x + y) * 0.5 - z
+    ];
+
+    function drawBox(x, y, z, dx, dy, dz, topC, leftC, rightC, strokeC = "#1f3254") {
+      // Top face
+      ctx.beginPath();
+      const t1 = iso(x, y, z + dz), t2 = iso(x + dx, y, z + dz), t3 = iso(x + dx, y + dy, z + dz), t4 = iso(x, y + dy, z + dz);
+      ctx.moveTo(...t1); ctx.lineTo(...t2); ctx.lineTo(...t3); ctx.lineTo(...t4); ctx.closePath();
+      ctx.fillStyle = topC; ctx.fill(); ctx.strokeStyle = strokeC; ctx.lineWidth = 1; ctx.stroke();
+      // Left face (y + dy)
+      ctx.beginPath();
+      const l1 = iso(x, y + dy, z + dz), l2 = iso(x + dx, y + dy, z + dz), l3 = iso(x + dx, y + dy, z), l4 = iso(x, y + dy, z);
+      ctx.moveTo(...l1); ctx.lineTo(...l2); ctx.lineTo(...l3); ctx.lineTo(...l4); ctx.closePath();
+      ctx.fillStyle = leftC; ctx.fill(); ctx.stroke();
+      // Right face (x + dx)
+      ctx.beginPath();
+      const r1 = iso(x + dx, y, z + dz), r2 = iso(x + dx, y + dy, z + dz), r3 = iso(x + dx, y + dy, z), r4 = iso(x + dx, y, z);
+      ctx.moveTo(...r1); ctx.lineTo(...r2); ctx.lineTo(...r3); ctx.lineTo(...r4); ctx.closePath();
+      ctx.fillStyle = rightC; ctx.fill(); ctx.stroke();
+    }
+
+    // Floor tile grid
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.10)";
+    ctx.lineWidth = 1;
+    for (let g = -220; g <= 220; g += 44) {
+      ctx.beginPath(); ctx.moveTo(...iso(g, -220, 0)); ctx.lineTo(...iso(g, 220, 0)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(...iso(-220, g, 0)); ctx.lineTo(...iso(220, g, 0)); ctx.stroke();
+    }
+
+    // ---- 1. Chair (behind/front of desk) ----
+    const chairX = -55, chairY = 85;
+    // Chair legs
+    drawBox(chairX + 6, chairY + 6, 0, 8, 8, 42, "#334155", "#1e293b", "#0f172a");
+    drawBox(chairX + 74, chairY + 6, 0, 8, 8, 42, "#334155", "#1e293b", "#0f172a");
+    drawBox(chairX + 6, chairY + 68, 0, 8, 8, 42, "#334155", "#1e293b", "#0f172a");
+    drawBox(chairX + 74, chairY + 68, 0, 8, 8, 42, "#334155", "#1e293b", "#0f172a");
+    // Seat cushion (color hints occupancy)
+    const seatTop = d.fsm_state === "STUDYING" ? "#1d4ed8" : (d.fsm_state === "OCCUPY_ALERT" ? "#991b1b" : "#3b4c6b");
+    drawBox(chairX, chairY, 42, 88, 82, 12, seatTop, "#1e293b", "#0f172a");
+    // Chair backrest
+    drawBox(chairX, chairY + 70, 54, 88, 12, 66, "#475569", "#334155", "#1e293b");
+
+    // ---- 2. Study Person (when STUDYING) ----
+    if (d.fsm_state === "STUDYING") {
+      // Torso
+      drawBox(chairX + 20, chairY + 26, 54, 48, 36, 56, "#38bdf8", "#0284c7", "#0369a1");
+      // Head
+      const [hx, hy] = iso(chairX + 44, chairY + 42, 128);
+      ctx.beginPath(); ctx.arc(hx, hy, 18, 0, Math.PI * 2);
+      ctx.fillStyle = "#fde68a"; ctx.fill();
+      ctx.strokeStyle = "#d97706"; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+
+    // ---- 3. Study Desk ----
+    const deskX = -110, deskY = -95;
+    // Desk legs
+    drawBox(deskX + 10, deskY + 10, 0, 10, 10, 82, "#475569", "#334155", "#1e293b");
+    drawBox(deskX + 190, deskY + 10, 0, 10, 10, 82, "#475569", "#334155", "#1e293b");
+    drawBox(deskX + 10, deskY + 105, 0, 10, 10, 82, "#475569", "#334155", "#1e293b");
+    drawBox(deskX + 190, deskY + 105, 0, 10, 10, 82, "#475569", "#334155", "#1e293b");
+    // Desk tabletop
+    drawBox(deskX, deskY, 82, 210, 125, 12, "#334155", "#1e293b", "#0f172a", "#475569");
+
+    // ---- 4. Book on Desk (when STUDYING / AWAY_TIMER / OCCUPY_ALERT) ----
+    if (d.fsm_state !== "IDLE") {
+      drawBox(-45, -20, 94, 58, 42, 8, "#f8fafc", "#cbd5e1", "#94a3b8", "#64748b");
+      // Book spine accent
+      drawBox(-45, -20, 94, 8, 42, 8.5, "#3b82f6", "#1d4ed8", "#1e40af");
+    }
+
+    // ---- 5. DeskGuard Terminal & WS2812 Glow Ring ----
+    const termX = 48, termY = -62;
+    drawBox(termX, termY, 94, 38, 32, 18, "#1e293b", "#0f172a", "#020617", vis.color);
+    const [lx, ly] = iso(termX + 19, termY + 16, 113);
+
+    // Noise ripple rings around terminal
+    if (d.noise_p2p > 250) {
+      const rippleR = 16 + ((tMs * 0.08) % Math.min(85, d.noise_p2p * 0.08));
+      ctx.beginPath();
+      ctx.ellipse(lx, ly + 4, rippleR, rippleR * 0.55, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // WS2812 Glow
+    const pulse = (d.fsm_state === "OCCUPY_ALERT" || d.fsm_state === "FAULT_DEGRADED")
+      ? ((Math.floor(tMs / 125) % 2 === 0) ? 1.0 : 0.15)
+      : (d.fsm_state === "AWAY_TIMER" ? ((Math.floor(tMs / 500) % 2 === 0) ? 1.0 : 0.15) : 0.9);
+    ctx.beginPath();
+    ctx.arc(lx, ly, 24, 0, Math.PI * 2);
+    ctx.fillStyle = vis.color + Math.round(pulse * 70).toString(16).padStart(2, "0");
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(lx, ly, 7, 0, Math.PI * 2);
+    ctx.fillStyle = vis.color;
+    ctx.fill();
+
+    // Detection beam from desk edge toward seat
+    if (d.dist_cm >= 0 && d.dist_cm <= 100) {
+      const [b1x, b1y] = iso(-10, 30, 96);
+      const [b2x, b2y] = iso(-10, 30 + Math.min(90, d.dist_cm), 86);
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(b1x, b1y); ctx.lineTo(b2x, b2y);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // ==================== 3D Attitude Cube (from JS01 ax, ay, az) ====================
+  function drawAttitudeCube() {
+    const c = document.getElementById("cubeCanvas");
+    const ctx = c.getContext("2d");
+    const d = effectiveData();
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    const pitch = Math.atan2(d.ax, Math.sqrt(d.ay * d.ay + d.az * d.az));
+    const roll  = Math.atan2(d.ay, d.az);
+    const rx = pitch, ry = roll + 0.45;
+
+    const pts = [
+      [-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+      [-1,-1, 1],[1,-1, 1],[1,1, 1],[-1,1, 1]
+    ].map(([x, y, z]) => {
+      // Rotate around X then Y
+      const y1 = y * Math.cos(rx) - z * Math.sin(rx);
+      const z1 = y * Math.sin(rx) + z * Math.cos(rx);
+      const x2 = x * Math.cos(ry) + z1 * Math.sin(ry);
+      const z2 = -x * Math.sin(ry) + z1 * Math.cos(ry);
+      const scale = 28 / (3.2 - z2 * 0.4);
+      return [c.width / 2 + x2 * scale * 2.2, c.height / 2 + y1 * scale * 2.2];
+    });
+
+    const edges = [
+      [0,1],[1,2],[2,3],[3,0],
+      [4,5],[5,6],[6,7],[7,4],
+      [0,4],[1,5],[2,6],[3,7]
+    ];
+    ctx.strokeStyle = d.js_online ? "#38bdf8" : "#64748b";
+    ctx.lineWidth = 2;
+    for (const [a, b] of edges) {
+      ctx.beginPath();
+      ctx.moveTo(pts[a][0], pts[a][1]);
+      ctx.lineTo(pts[b][0], pts[b][1]);
+      ctx.stroke();
+    }
+  }
+
+  // ==================== Waveform ====================
+  function drawWave() {
+    const c = document.getElementById("waveCanvas");
+    const ctx = c.getContext("2d");
+    const W = c.width, H = c.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const drawLine = (arr, maxVal, color) => {
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = (i / (arr.length - 1)) * W;
+        const y = H - 8 - Math.min(1, v / maxVal) * (H - 16);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    };
+    drawLine(vibHistory, 0.35, "#22c55e");
+    drawLine(noiseHistory, 1500, "#f59e0b");
+  }
+
+  function tick(tMs) {
+    drawScene(tMs);
+    drawAttitudeCube();
+    drawWave();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  // Sample waveform buffer at 4Hz
+  setInterval(() => {
+    const d = effectiveData();
+    vibHistory.push(d.vib_g); vibHistory.shift();
+    noiseHistory.push(d.noise_p2p); noiseHistory.shift();
+    updateUI();
+  }, 250);
+
+  // ==================== SSE & Commands ====================
+  function connectSSE() {
+    const es = new EventSource("/api/stream");
+    es.addEventListener("state", (e) => {
+      Object.assign(state, JSON.parse(e.data));
+      updateUI();
+    });
+    es.addEventListener("log", (e) => {
+      const data = JSON.parse(e.data);
+      appendLog(data.line);
+    });
+  }
+
+  async function sendCmd(cmd) {
+    const r = await fetch("/api/cmd", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cmd })
+    });
+    const j = await r.json();
+    if (!j.ok) appendLog("[WARN] 发送失败：串口未连接");
+  }
+
+  function sendInputCmd() {
+    const inp = document.getElementById("cmdInput");
+    const v = inp.value.trim();
+    if (v) { sendCmd(v); inp.value = ""; }
+  }
+
+  async function refreshPorts() {
+    const r = await fetch("/api/ports");
+    const j = await r.json();
+    const sel = document.getElementById("portSelect");
+    sel.innerHTML = "";
+    j.ports.forEach(p => {
+      const opt = document.createElement("option");
+      opt.value = p.device;
+      opt.textContent = `${p.device} (${p.desc})`;
+      if (p.device === j.current) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.onchange = async () => {
+      await fetch("/api/port", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ port: sel.value })
+      });
+    };
+  }
+
+  function toggleSimMode() {
+    simMode = !simMode;
+    const btn = document.getElementById("simToggleBtn");
+    btn.textContent = simMode ? "模拟演练：开" : "模拟演练：关";
+    btn.classList.toggle("active", simMode);
+    document.getElementById("simSliders").style.display = simMode ? "grid" : "none";
+    updateUI();
+  }
+
+  function forceViewState(st) {
+    forcedState = st;
+    updateUI();
+  }
+
+  if (location.protocol.startsWith("http")) {
+    connectSSE();
+    refreshPorts();
+  } else {
+    appendLog("[INFO] 当前以本地静态文件打开，已自动启用沙盘推演模式；运行 web/server.py 可实时连接串口。");
+    toggleSimMode();
+  }
+</script>
+</body>
+</html>
