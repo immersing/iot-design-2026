@@ -1,15 +1,12 @@
 // ============================================================================
-// stage2_3_deskguard_main.cpp —— DeskGuard 主程序骨架（阶段 2 + 阶段 3）
-// 架构分层（答辩抽问时按这 4 层讲，条理最清晰）：
-//   第 1 层：硬件初始化与开机自检（WS2812 / BOOT / USB / Wire / ADC / TWDT）
-//   第 2 层：三路传感器读取与异常检测（CB01 / JS01 / GM01）
-//   第 3 层：有限状态机 FSM（IDLE / STUDYING / AWAY_TIMER / OCCUPY_ALERT / FAULT_DEGRADED）
-//   第 4 层：非阻塞反馈与交互（WS2812 RGB 彩灯 + BOOT 按键 + USB 双向命令）
-//
-// ⚠️ TODO 清单（周二/周三领到硬件后按顺序完成）：
-//   1) 根据 stage1_sensor_tests 扫出的 JS01 实际芯片型号，补全 accelInit() / readAccelG()
-//   2) 在实验室实测静止底噪、翻书微动、拍桌冲击与灯光数值，修改 include/config.h 阈值
-//   3) 根据实测现象把所有参数与薄弱环节诚实写入 docs/03-功能说明-第2组.md
+// stage2_3_deskguard_main.cpp —— DeskGuard 主程序（阶段 2 + 阶段 3 本地闭环）
+// 已适配当前实机硬件：
+//   - JS01 (MMA8451 @ 0x1C/0x1D)：实时三轴 (ax,ay,az) + 去重力微动能量 vib
+//   - GM01 (GPIO6)：光敏开关量/照度判断低光提醒 (WARN_LIGHT)
+//   - ZY01 (GPIO7)：20ms 噪音峰峰值采样
+//   - AHT20 (0x38)：微环境温湿度（每 2s 采样一次，非阻塞）
+//   - CB01/CS01：未接或禁用时自动按“桌面有物”演练 FSM，不会卡在断线紫灯
+//   - JS01 拔线时立刻切入 FAULT_DEGRADED（紫灯 4Hz 快闪 + ERR_JS01_NACK），插回自动恢复
 // ============================================================================
 
 #include <Arduino.h>
@@ -20,13 +17,12 @@
 #include "config.h"
 #include "common/rgb_indicator.h"
 
-// ---------- 系统主状态枚举（与方案书及 Word 报告完全一致） ----------
 enum SystemState : uint8_t {
-    STATE_IDLE = 0,          // 空闲（座位前方无物）
-    STATE_STUDYING,          // 正常学习中（有物且有微动）
-    STATE_AWAY_TIMER,        // 暂离保留（有物但持续静止，倒计时中）
-    STATE_OCCUPY_ALERT,      // 疑似长期占座（暂离倒计时超时）
-    STATE_FAULT_DEGRADED     // 传感器断线/遮挡故障降级态（不死机，可自恢复）
+    STATE_IDLE = 0,
+    STATE_STUDYING,
+    STATE_AWAY_TIMER,
+    STATE_OCCUPY_ALERT,
+    STATE_FAULT_DEGRADED
 };
 
 static const char* stateName(SystemState st) {
@@ -40,45 +36,51 @@ static const char* stateName(SystemState st) {
     }
 }
 
-// ---------- 运行时状态与故障计数 ----------
-static SystemState g_state = STATE_IDLE;
-static bool g_demoMode = true;           // true=演示模式(20s), false=实际模式(15min)
+// ---------- 运行时状态 ----------
+static SystemState g_state = STATE_AWAY_TIMER;
+static bool g_demoMode = true;
 
-// 传感器最新值
-static float g_distCm   = 150.0f;
+// 若当前尚未接入超声波/反射式红外，设为 false 时不报 CB01 断线并默认视为“桌面有物”演练状态机
+// 接上有效占位传感器后可随时改成 true（或串口输入 us on / us off 切换）
+static bool g_useUltrasonic = false;
+
+static float g_distCm   = -1.0f;
+static float g_ax = 0.0f, g_ay = 0.0f, g_az = -1.0f;
 static float g_vibG     = 0.0f;
-static int   g_lightRaw = 2000;
+static int   g_lightRaw = 3500;
+static int   g_noiseP2P = 0;
+static float g_tempC    = 0.0f;
+static float g_humPct   = 0.0f;
+static bool  g_hasAHT20 = false;
 
-// 故障标志与连续计数（K=5 进故障，M=3 恢复，防止单次毛刺误报）
+// 故障标志与防抖计数
 static uint8_t g_cbErrCnt = 0, g_cbOkCnt = 0;
 static uint8_t g_jsErrCnt = 0, g_jsOkCnt = 0;
-static uint8_t g_gmErrCnt = 0, g_gmOkCnt = 0;
 static bool g_cbFault = false, g_cbBlocked = false;
 static bool g_jsFault = false;
-static bool g_gmFault = false;
 static uint32_t g_cbBlockStartMs = 0;
 
-// 状态计时锚点
-static uint32_t g_lastSampleMs    = 0;
-static uint32_t g_lastReportMs    = 0;
-static uint32_t g_lastMotionMs    = 0;
-static uint32_t g_awayStartMs     = 0;
-static uint32_t g_emptyStartMs    = 0;
-static uint32_t g_postureStartMs  = 0;
+// 计时锚点
+static uint32_t g_lastSampleMs   = 0;
+static uint32_t g_lastReportMs   = 0;
+static uint32_t g_lastAhtMs      = 0;
+static uint32_t g_lastMotionMs   = 0;
+static uint32_t g_awayStartMs    = 0;
+static uint32_t g_emptyStartMs   = 0;
+static uint32_t g_postureStartMs = 0;
 
-// 在座提醒标志
 static bool g_warnLight   = false;
 static bool g_warnPosture = false;
 
-// JS01 占位地址（周二运行 stage1_sensor_tests 后按实测填入）
-static uint8_t g_jsAddr = 0x53;
+// JS01 (MMA8451) 动态探测到的 I2C 地址（默认 0x1C）
+static uint8_t g_jsAddr = 0x1C;
 
 // BOOT 按键消抖
 static bool g_btnLastRaw = HIGH;
 static bool g_btnStable  = HIGH;
 static uint32_t g_btnChangeMs = 0;
 
-// ---------- 第 1 层：看门狗与开机自检 ----------
+// ---------- 第 1 层：看门狗与外设初始化 ----------
 static void initWatchdog() {
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
     esp_task_wdt_config_t wdtCfg = {
@@ -93,10 +95,41 @@ static void initWatchdog() {
     esp_task_wdt_add(NULL);
 }
 
+static bool readI2CReg(uint8_t addr, uint8_t reg, uint8_t& val) {
+    Wire.beginTransmission(addr);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(static_cast<int>(addr), 1) != 1) return false;
+    val = Wire.read();
+    return true;
+}
+
 static bool accelInit() {
-    // TODO: 周二用 stage1_sensor_tests 确定 JS01 实际型号后，这里写入唤醒/量程寄存器
-    Wire.beginTransmission(g_jsAddr);
-    return (Wire.endTransmission() == 0);
+    for (uint8_t addr : { uint8_t(0x1C), uint8_t(0x1D) }) {
+        uint8_t id = 0;
+        if (readI2CReg(addr, 0x0D, id) && (id == 0x1A || id == 0x2A)) {
+            g_jsAddr = addr;
+            // 唤醒 MMA8451/8452 进入 Active 模式（CTRL_REG1 0x2A = 0x01）
+            Wire.beginTransmission(g_jsAddr);
+            Wire.write(0x2A);
+            Wire.write(0x01);
+            return (Wire.endTransmission() == 0);
+        }
+    }
+    return false;
+}
+
+static void initAHT20() {
+    Wire.beginTransmission(0x38);
+    if (Wire.endTransmission() == 0) {
+        g_hasAHT20 = true;
+        delay(20);
+        Wire.beginTransmission(0x38);
+        Wire.write(0xBE);
+        Wire.write(0x08);
+        Wire.write(0x00);
+        Wire.endTransmission();
+    }
 }
 
 // ---------- 第 2 层：传感器读取与异常检测 ----------
@@ -108,80 +141,131 @@ static bool readUltrasonic(float& outCm) {
     digitalWrite(PIN_US_TRIG, LOW);
 
     uint32_t dur = pulseIn(PIN_US_ECHO, HIGH, US_TIMEOUT_US);
-    if (dur == 0) return false;  // 超时或拔线
-
+    if (dur == 0) return false;
     float cm = dur / 58.3f;
     if (cm <= 0.0f || cm > DIST_MAX_VALID_CM) return false;
     outCm = cm;
     return true;
 }
 
-static bool readAccelVibration(float& outVibG) {
-    // 先做 I2C 在线探测（配合 Wire.setTimeOut 防拔线卡死）
-    Wire.beginTransmission(g_jsAddr);
-    if (Wire.endTransmission() != 0) return false;
+static bool readAccelMMA8451(float& outVibG) {
+    // 1) 定期校验器件是否在线及 ID 是否合法（防止拔线或假死）
+    uint8_t id = 0;
+    if (!readI2CReg(g_jsAddr, 0x0D, id) || (id != 0x1A && id != 0x2A)) {
+        return false;
+    }
 
-    // TODO: 按 JS01 实际芯片读取 ax, ay, az（单位 g），然后计算去重力偏差：
-    //   float mag = sqrtf(ax * ax + ay * ay + az * az);
-    //   outVibG = fabsf(mag - 1.0f);
-    // 下面暂用 0.0f 占位，确保骨架可直接编译；接真机前请务必补全！
-    float ax = 0.0f, ay = 0.0f, az = 1.0f;
-    float mag = sqrtf(ax * ax + ay * ay + az * az);
+    // 2) 若芯片断电重插过，确保处于 Active 模式（bit0 == 1）
+    uint8_t ctrl1 = 0;
+    if (readI2CReg(g_jsAddr, 0x2A, ctrl1) && (ctrl1 & 0x01) == 0) {
+        Wire.beginTransmission(g_jsAddr);
+        Wire.write(0x2A);
+        Wire.write(0x01);
+        Wire.endTransmission();
+    }
+
+    // 3) 读取 6 字节三轴数据
+    Wire.beginTransmission(g_jsAddr);
+    Wire.write(0x01);
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom(static_cast<int>(g_jsAddr), 6) != 6) return false;
+
+    uint8_t d[6];
+    for (int i = 0; i < 6; i++) d[i] = Wire.read();
+
+    int16_t rx = static_cast<int16_t>((d[0] << 8) | d[1]) >> 2;
+    int16_t ry = static_cast<int16_t>((d[2] << 8) | d[3]) >> 2;
+    int16_t rz = static_cast<int16_t>((d[4] << 8) | d[5]) >> 2;
+
+    g_ax = rx / 4096.0f;
+    g_ay = ry / 4096.0f;
+    g_az = rz / 4096.0f;
+
+    float mag = sqrtf(g_ax * g_ax + g_ay * g_ay + g_az * g_az);
     outVibG = fabsf(mag - 1.0f);
     return true;
 }
 
-static bool readLight(int& outRaw) {
-    int raw = analogRead(PIN_LIGHT_AO);
-    if (raw <= LIGHT_STUCK_LOW || raw >= LIGHT_STUCK_HIGH) {
-        return false;  // 连续极值卡死，疑似断线或短路
+static int readNoisePeakToPeak() {
+    uint32_t t0 = millis();
+    int minVal = 4095, maxVal = 0;
+    while (millis() - t0 < 15UL) {
+        int v = analogRead(PIN_NOISE_AO);
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
     }
-    outRaw = raw;
-    return true;
+    return (maxVal >= minVal) ? (maxVal - minVal) : 0;
+}
+
+static void readAHT20BlockingShort() {
+    if (!g_hasAHT20) return;
+    Wire.beginTransmission(0x38);
+    Wire.write(0xAC);
+    Wire.write(0x33);
+    Wire.write(0x00);
+    if (Wire.endTransmission() != 0) return;
+    delay(75);
+    if (Wire.requestFrom(0x38, 7) < 6) return;
+    uint8_t buf[7] = {0};
+    for (int i = 0; i < 7 && Wire.available(); i++) buf[i] = Wire.read();
+    if (buf[0] & 0x80) return;
+
+    uint32_t rawHum = (static_cast<uint32_t>(buf[1]) << 12) |
+                      (static_cast<uint32_t>(buf[2]) << 4) |
+                      ((buf[3] & 0xF0) >> 4);
+    uint32_t rawTmp = (static_cast<uint32_t>(buf[3] & 0x0F) << 16) |
+                      (static_cast<uint32_t>(buf[4]) << 8) |
+                      buf[5];
+    g_humPct = (rawHum * 100.0f) / 1048576.0f;
+    g_tempC  = (rawTmp * 200.0f) / 1048576.0f - 50.0f;
 }
 
 static void sampleAllSensors(uint32_t now) {
-    // 1) 采样 CB01 超声波
-    float cm = 0.0f;
-    if (readUltrasonic(cm)) {
-        g_distCm = cm;
-        g_cbErrCnt = 0;
-        if (g_cbFault && ++g_cbOkCnt >= RECOVER_COUNT_TH) {
-            g_cbFault = false;
-            Serial.println("[RECOVERED] CB01 超声波恢复正常");
-        }
-        // 近距离遮挡检测（< 5cm 持续 5 秒）
-        if (g_distCm < DIST_BLOCKED_CM) {
-            if (g_cbBlockStartMs == 0) g_cbBlockStartMs = now;
-            if (!g_cbBlocked && (now - g_cbBlockStartMs >= BLOCKED_HOLD_MS)) {
-                g_cbBlocked = true;
-                Serial.println("ERR_CB01_BLOCKED");
+    // 1) CB01/CS01（仅当启用时检测故障，未接时不误报紫灯）
+    if (g_useUltrasonic) {
+        float cm = 0.0f;
+        if (readUltrasonic(cm)) {
+            g_distCm = cm;
+            g_cbErrCnt = 0;
+            if (g_cbFault && ++g_cbOkCnt >= RECOVER_COUNT_TH) {
+                g_cbFault = false;
+                Serial.println("[RECOVERED] CS01 恢复正常");
+            }
+            if (g_distCm < DIST_BLOCKED_CM) {
+                if (g_cbBlockStartMs == 0) g_cbBlockStartMs = now;
+                if (!g_cbBlocked && (now - g_cbBlockStartMs >= BLOCKED_HOLD_MS)) {
+                    g_cbBlocked = true;
+                    Serial.println("ERR_CB01_BLOCKED");
+                }
+            } else {
+                g_cbBlockStartMs = 0;
+                if (g_cbBlocked && g_distCm > DIST_UNBLOCK_CM) {
+                    g_cbBlocked = false;
+                    Serial.println("[RECOVERED] CS01 遮挡解除");
+                }
             }
         } else {
-            g_cbBlockStartMs = 0;
-            if (g_cbBlocked && g_distCm > DIST_UNBLOCK_CM) {
-                g_cbBlocked = false;
-                Serial.println("[RECOVERED] CB01 遮挡已解除");
+            g_cbOkCnt = 0;
+            if (!g_cbFault && ++g_cbErrCnt >= FAULT_COUNT_TH) {
+                g_cbFault = true;
+                Serial.println("ERR_CB01_TIMEOUT");
             }
         }
     } else {
-        g_cbOkCnt = 0;
-        if (!g_cbFault && ++g_cbErrCnt >= FAULT_COUNT_TH) {
-            g_cbFault = true;
-            Serial.println("ERR_CB01_TIMEOUT");
-        }
+        g_distCm = -1.0f;
+        g_cbFault = false;
+        g_cbBlocked = false;
     }
 
-    // 2) 采样 JS01 三轴加速度微动能量
+    // 2) JS01 MMA8451 三轴微动（支持拔线检测 + 自动恢复）
     float vib = 0.0f;
-    if (readAccelVibration(vib)) {
+    if (readAccelMMA8451(vib)) {
         g_jsErrCnt = 0;
         if (g_jsFault && ++g_jsOkCnt >= RECOVER_COUNT_TH) {
             g_jsFault = false;
-            Serial.println("[RECOVERED] JS01 三轴传感器恢复正常");
+            Serial.println("[RECOVERED] JS01 恢复正常");
         }
         if (vib > VIB_SHOCK_TH) {
-            // 猛拍桌子等高能量尖峰：滤波丢弃，不引起状态误跳
             Serial.println("[WARN] SHOCK_FILTERED");
         } else {
             g_vibG = vib;
@@ -197,31 +281,22 @@ static void sampleAllSensors(uint32_t now) {
         }
     }
 
-    // 3) 采样 GM01 光敏传感器
-    int light = 0;
-    if (readLight(light)) {
-        g_lightRaw = light;
-        g_gmErrCnt = 0;
-        if (g_gmFault && ++g_gmOkCnt >= RECOVER_COUNT_TH) {
-            g_gmFault = false;
-            Serial.println("[RECOVERED] GM01 光敏传感器恢复正常");
-        }
-        if (g_lightRaw > LIGHT_GLARE_TH) {
-            Serial.println("[WARN] LIGHT_GLARE");
-        }
-    } else {
-        g_gmOkCnt = 0;
-        if (!g_gmFault && ++g_gmErrCnt >= FAULT_COUNT_TH) {
-            g_gmFault = true;
-            Serial.println("ERR_GM01_FAULT");
-        }
+    // 3) GM01 光敏（当前模块为开关量/高电平亮，低于阈值视为偏暗）
+    g_lightRaw = analogRead(PIN_LIGHT_AO);
+
+    // 4) ZY01 噪音峰峰值
+    g_noiseP2P = readNoisePeakToPeak();
+
+    // 5) AHT20 每 2 秒更新一次温湿度
+    if (g_hasAHT20 && (now - g_lastAhtMs >= 2000UL)) {
+        g_lastAhtMs = now;
+        readAHT20BlockingShort();
     }
 }
 
 // ---------- 第 3 层：有限状态机 FSM ----------
 static void updateFsm(uint32_t now) {
-    // 任意核心传感器断线或 CB01 持续遮挡 => 故障降级态（主循环不死机）
-    bool anyFault = (g_cbFault || g_cbBlocked || g_jsFault || g_gmFault);
+    bool anyFault = (g_cbFault || g_cbBlocked || g_jsFault);
     if (anyFault) {
         g_state = STATE_FAULT_DEGRADED;
         g_warnLight = false;
@@ -229,14 +304,13 @@ static void updateFsm(uint32_t now) {
         return;
     }
 
-    // 刚从故障态恢复时回到 IDLE 重新判定
     if (g_state == STATE_FAULT_DEGRADED) {
-        g_state = STATE_IDLE;
-        g_emptyStartMs = 0;
+        g_state = STATE_AWAY_TIMER;
+        g_awayStartMs = now;
         Serial.println("RECOVERED");
     }
 
-    bool hasObject = (g_distCm <= DIST_EMPTY_CM);
+    bool hasObject = g_useUltrasonic ? (g_distCm >= 0.0f && g_distCm <= DIST_EMPTY_CM) : true;
     bool recentAct = ((now - g_lastMotionMs) < T1_STILL_TO_AWAY_MS);
     uint32_t t2Ms  = g_demoMode ? T2_DEMO_MS : T2_REAL_MS;
 
@@ -264,9 +338,8 @@ static void updateFsm(uint32_t now) {
                 g_warnLight = false;
                 g_warnPosture = false;
             } else {
-                // 在座温和提醒：偏暗 / 趴桌过近
                 g_warnLight = (g_lightRaw < LIGHT_LOW_TH);
-                if (g_distCm < DIST_POSTURE_CM) {
+                if (g_useUltrasonic && g_distCm >= 0.0f && g_distCm < DIST_POSTURE_CM) {
                     if (g_postureStartMs == 0) g_postureStartMs = now;
                     g_warnPosture = (now - g_postureStartMs >= POSTURE_HOLD_MS);
                 } else {
@@ -291,12 +364,13 @@ static void updateFsm(uint32_t now) {
             break;
 
         default:
-            g_state = STATE_IDLE;
+            g_state = STATE_AWAY_TIMER;
+            g_awayStartMs = now;
             break;
     }
 }
 
-// ---------- 第 4 层：RGB 反馈与双向串口/按键交互 ----------
+// ---------- 第 4 层：WS2812 RGB 反馈与串口交互 ----------
 static RgbPattern selectRgbPattern() {
     switch (g_state) {
         case STATE_IDLE:           return RGB_IDLE;
@@ -309,9 +383,12 @@ static RgbPattern selectRgbPattern() {
 }
 
 static void printStatus(uint32_t now) {
-    Serial.printf("[%s] dist=%.1fcm | vib=%.3fg | light=%d | mode=%s",
-                  stateName(g_state), g_distCm, g_vibG, g_lightRaw,
-                  g_demoMode ? "DEMO" : "REAL");
+    Serial.printf("[%s] dist=%.1fcm | vib=%.3fg | xyz=(%.2f,%.2f,%.2f) | light=%d | noise=%d",
+                  stateName(g_state), g_distCm, g_vibG, g_ax, g_ay, g_az, g_lightRaw, g_noiseP2P);
+    if (g_hasAHT20) {
+        Serial.printf(" | temp=%.2fC | hum=%.1f%%", g_tempC, g_humPct);
+    }
+    Serial.printf(" | mode=%s", g_demoMode ? "DEMO" : "REAL");
     if (g_state == STATE_AWAY_TIMER) {
         uint32_t t2Ms = g_demoMode ? T2_DEMO_MS : T2_REAL_MS;
         uint32_t elapsed = now - g_awayStartMs;
@@ -332,10 +409,11 @@ static void switchMode(bool demo) {
 }
 
 static void runSelfTest() {
-    Serial.printf("[SELFTEST] CB01=%s | JS01=%s | GM01=%s\n",
-                  g_cbFault ? "ERR" : (g_cbBlocked ? "BLOCKED" : "OK"),
-                  g_jsFault ? "ERR" : "OK",
-                  g_gmFault ? "ERR" : "OK");
+    Serial.printf("[SELFTEST] JS01(0x%02X)=%s | AHT20=%s | GM01=%d | ZY01_P2P=%d | US=%s\n",
+                  g_jsAddr, g_jsFault ? "ERR" : "OK",
+                  g_hasAHT20 ? "OK" : "NONE",
+                  g_lightRaw, g_noiseP2P,
+                  g_useUltrasonic ? (g_cbFault ? "ERR" : "OK") : "BYPASS");
     rgbFlashWhiteTwice();
 }
 
@@ -364,7 +442,10 @@ static void handleSerialCommand(uint32_t now) {
     else if (cmd == "real")     switchMode(false);
     else if (cmd == "status")   printStatus(now);
     else if (cmd == "selftest") runSelfTest();
-    else Serial.println("[WARN] 未知命令，可用: demo | real | status | selftest");
+    else if (cmd == "scan")     Serial.printf("[SCAN] JS01=0x%02X (%s) | AHT20=%s\n", g_jsAddr, accelInit() ? "OK" : "ERR", g_hasAHT20 ? "OK" : "NONE");
+    else if (cmd == "us on")    { g_useUltrasonic = true;  Serial.println("[CFG] 已开启超声波占位检测"); }
+    else if (cmd == "us off")   { g_useUltrasonic = false; Serial.println("[CFG] 已关闭超声波（模拟有物演练）"); }
+    else Serial.println("[WARN] 可用命令: demo | real | status | selftest | scan | us on | us off");
 }
 
 void setup() {
@@ -384,9 +465,14 @@ void setup() {
     initWatchdog();
     rgbFlashWhiteTwice();
 
-    Serial.println("\n=== DeskGuard 主程序骨架启动 (ESP32-S3) ===");
-    Serial.printf("开机自检: JS01(0x%02X)=%s\n", g_jsAddr, accelInit() ? "OK" : "NOT_FOUND");
+    bool jsOk = accelInit();
+    initAHT20();
+    Serial.println("\n=== DeskGuard 主状态机闭环启动 (ESP32-S3) ===");
+    Serial.printf("开机自检: JS01(0x%02X)=%s | AHT20=%s\n",
+                  g_jsAddr, jsOk ? "OK" : "NOT_FOUND", g_hasAHT20 ? "OK" : "NONE");
     g_lastMotionMs = millis();
+    g_awayStartMs  = millis();
+    g_state = jsOk ? STATE_STUDYING : STATE_AWAY_TIMER;
 }
 
 void loop() {
@@ -402,7 +488,7 @@ void loop() {
         updateFsm(now);
     }
 
-    if (now - g_lastReportMs >= REPORT_INTERVAL_MS) {
+    if (now - g_lastReportMs >= 500UL) {
         g_lastReportMs = now;
         printStatus(now);
     }

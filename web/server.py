@@ -29,7 +29,12 @@ RE_RAW = re.compile(
     r"(?:.*?JS01\(0x[0-9A-Fa-f]+\):\s*(ONLINE|OFFLINE)(?:\s*xyz=\(([-\d.]+),([-\d.]+),([-\d.]+)\)\s*vib=([-\d.]+)g)?)?"
 )
 RE_MAIN = re.compile(
-    r"\[(IDLE|STUDYING|AWAY_TIMER|OCCUPY_ALERT|FAULT_DEGRADED)\]\s*dist=([-\d.]+)cm\s*\|\s*vib=([-\d.]+)g\s*\|\s*light=(\d+)\s*\|\s*mode=(DEMO|REAL)"
+    r"\[(IDLE|STUDYING|AWAY_TIMER|OCCUPY_ALERT|FAULT_DEGRADED)\]\s*dist=([-\d.]+)cm\s*\|\s*vib=([-\d.]+)g"
+    r"(?:\s*\|\s*xyz=\(([-\d.]+),([-\d.]+),([-\d.]+)\))?"
+    r"\s*\|\s*light=(\d+)"
+    r"(?:\s*\|\s*noise=(\d+))?"
+    r"(?:\s*\|\s*temp=([-\d.]+)C\s*\|\s*hum=([-\d.]+)%)?"
+    r"\s*\|\s*mode=(DEMO|REAL)"
 )
 
 
@@ -147,8 +152,18 @@ class SerialHub:
             self.latest_state["fsm_state"] = m2.group(1)
             self.latest_state["dist_cm"] = float(m2.group(2))
             self.latest_state["vib_g"] = float(m2.group(3))
-            self.latest_state["light_raw"] = int(m2.group(4))
-            self.latest_state["mode"] = m2.group(5)
+            if m2.group(4) is not None:
+                self.latest_state["ax"] = float(m2.group(4))
+                self.latest_state["ay"] = float(m2.group(5))
+                self.latest_state["az"] = float(m2.group(6))
+                self.latest_state["js_online"] = (m2.group(1) != "FAULT_DEGRADED")
+            self.latest_state["light_raw"] = int(m2.group(7))
+            if m2.group(8) is not None:
+                self.latest_state["noise_p2p"] = int(m2.group(8))
+            if m2.group(9) is not None:
+                self.latest_state["temp_c"] = float(m2.group(9))
+                self.latest_state["hum_pct"] = float(m2.group(10))
+            self.latest_state["mode"] = m2.group(11)
             self.latest_state["warn_light"] = ("WARN_LIGHT" in line)
             self.latest_state["warn_posture"] = ("WARN_POSTURE" in line)
             self.broadcast("state", self.latest_state)
