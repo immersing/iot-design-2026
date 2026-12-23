@@ -201,6 +201,23 @@ static uint32_t readUltrasonicUs(float& outCm) {
     return dur;
 }
 
+// 读取 ZY01 噪音峰峰值（在 20ms 窗口内采 max - min，安静时小、说话/拍手时飙升）
+static int readNoisePeakToPeak(int& outRawCenter) {
+    uint32_t t0 = millis();
+    int minVal = 4095, maxVal = 0;
+    long sum = 0;
+    int cnt = 0;
+    while (millis() - t0 < 20UL) {
+        int v = analogRead(PIN_NOISE_AO);
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+        sum += v;
+        cnt++;
+    }
+    outRawCenter = (cnt > 0) ? static_cast<int>(sum / cnt) : 0;
+    return (maxVal >= minVal) ? (maxVal - minVal) : 0;
+}
+
 void setup() {
     Serial.begin(SERIAL_BAUD_RATE);
     delay(400);
@@ -242,11 +259,13 @@ void loop() {
         float distCm = -1.0f;
         uint32_t durUs = readUltrasonicUs(distCm);
         int lightRaw = analogRead(PIN_LIGHT_AO);
+        int noiseCenter = 0;
+        int noiseP2P = readNoisePeakToPeak(noiseCenter);
 
         bool anyI2COk = g_hasAHT20 || g_hasBMP280 || (g_eepromAddr != 0x00) || (g_detectedAccelAddr != 0x00);
 
-        Serial.printf("[RAW] CB01: %.1fcm(%luus) | GM01: %d/4095",
-                      distCm, static_cast<unsigned long>(durUs), lightRaw);
+        Serial.printf("[RAW] CB01: %.1fcm(%luus) | GM01: %d/4095 | ZY01_P2P: %d(avg=%d)",
+                      distCm, static_cast<unsigned long>(durUs), lightRaw, noiseP2P, noiseCenter);
 
         if (g_hasAHT20) {
             float t = 0.0f, h = 0.0f;
