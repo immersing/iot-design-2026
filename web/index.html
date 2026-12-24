@@ -231,10 +231,11 @@
 
       <div class="ctrl-row">
         <button class="primary" onclick="sendCmd('scan')">🔍 扫描 I2C 总线 (scan)</button>
-        <button onclick="sendCmd('demo')">⏱ 切演示模式 20s (demo)</button>
-        <button onclick="sendCmd('real')">🕒 切实际模式 15m (real)</button>
-        <button onclick="sendCmd('status')">📊 查询状态 (status)</button>
-        <button onclick="sendCmd('selftest')">🩺 传感器自检 (selftest)</button>
+        <button onclick="sendCmd('demo')">⏱ 演示 20s (demo)</button>
+        <button onclick="sendCmd('real')">🕒 实际 15m (real)</button>
+        <button onclick="sendCmd('status')">📊 查询 (status)</button>
+        <button onclick="sendCmd('selftest')">🩺 自检 (selftest)</button>
+        <button onclick="resetPeaks()">♻️ 重置峰值</button>
       </div>
     </div>
 
@@ -254,30 +255,30 @@
         </div>
 
         <div class="metric">
-          <div class="metric-label"><span>ZY01 噪音峰峰值</span><span>GPIO7</span></div>
+          <div class="metric-label"><span>ZY01 噪音峰峰值</span><span id="noiseTag">GPIO7</span></div>
           <div class="metric-val" id="valNoise">0</div>
           <div class="metric-desc" id="descNoise">安静 ~210，说话/拍手飙升</div>
           <div class="bar-track"><div class="bar-fill" id="barNoise" style="background:var(--amber);"></div></div>
         </div>
 
         <div class="metric">
-          <div class="metric-label"><span>GM01 桌面光照</span><span>GPIO6</span></div>
+          <div class="metric-label"><span>GM01 桌面光照</span><span id="lightTag">GPIO6</span></div>
           <div class="metric-val" id="valLight">--</div>
           <div class="metric-desc" id="descLight">开关量/光照检测护眼状态</div>
           <div class="bar-track"><div class="bar-fill" id="barLight" style="background:var(--cyan);"></div></div>
         </div>
 
         <div class="metric">
-          <div class="metric-label"><span>AHT20 微环境温湿度</span><span>0x38</span></div>
+          <div class="metric-label"><span>AHT20 微环境温湿度</span><span id="envTag">0x38</span></div>
           <div class="metric-val" id="valEnv">-- &deg;C</div>
           <div class="metric-desc" id="descEnv">湿度：-- %RH</div>
           <div class="bar-track"><div class="bar-fill" id="barEnv" style="background:var(--green);"></div></div>
         </div>
 
         <div class="metric">
-          <div class="metric-label"><span>占位 / 距离检测</span><span>CS01/红外</span></div>
-          <div class="metric-val" id="valDist">-- cm</div>
-          <div class="metric-desc" id="descDist">未接或超时显示 -1.0cm</div>
+          <div class="metric-label"><span>CS01 超声波（预留）</span><span style="color:var(--muted);">已停用</span></div>
+          <div class="metric-val" id="valDist" style="font-size:16px;padding-top:4px;color:var(--muted);">已停用</div>
+          <div class="metric-desc" id="descDist">当前仅测 JS01/ZY01/GM01/AHT20</div>
           <div class="bar-track"><div class="bar-fill" id="barDist"></div></div>
         </div>
 
@@ -378,10 +379,52 @@
     return d;
   }
 
+  const peaks = {
+    vibMax: 0, vibMin: 99,
+    noiseMax: 0, noiseMin: 99999,
+    lightMax: 0, lightMin: 99999,
+    tempMax: -99, tempMin: 999,
+    humMax: -99, humMin: 999,
+  };
+  function resetPeaks() {
+    peaks.vibMax = 0; peaks.vibMin = 99;
+    peaks.noiseMax = 0; peaks.noiseMin = 99999;
+    peaks.lightMax = 0; peaks.lightMin = 99999;
+    peaks.tempMax = -99; peaks.tempMin = 999;
+    peaks.humMax = -99; peaks.humMin = 999;
+    updateUI();
+  }
+  function updatePeaks(d) {
+    if (!state.connected && !simMode) return;
+    if (d.vib_g >= 0) {
+      if (d.vib_g > peaks.vibMax) peaks.vibMax = d.vib_g;
+      if (d.vib_g < peaks.vibMin) peaks.vibMin = d.vib_g;
+    }
+    if (d.noise_p2p >= 0) {
+      if (d.noise_p2p > peaks.noiseMax) peaks.noiseMax = d.noise_p2p;
+      if (d.noise_p2p < peaks.noiseMin) peaks.noiseMin = d.noise_p2p;
+    }
+    if (d.light_raw >= 0) {
+      if (d.light_raw > peaks.lightMax) peaks.lightMax = d.light_raw;
+      if (d.light_raw < peaks.lightMin) peaks.lightMin = d.light_raw;
+    }
+    if (d.temp_c !== null && d.temp_c > 0) {
+      if (d.temp_c > peaks.tempMax) peaks.tempMax = d.temp_c;
+      if (d.temp_c < peaks.tempMin) peaks.tempMin = d.temp_c;
+    }
+    if (d.hum_pct !== null && d.hum_pct > 0) {
+      if (d.hum_pct > peaks.humMax) peaks.humMax = d.hum_pct;
+      if (d.hum_pct < peaks.humMin) peaks.humMin = d.hum_pct;
+    }
+  }
+
   function stateVisual(d) {
     if (d.fsm_state === "FAULT_DEGRADED") return { label: "FAULT_DEGRADED · 传感器异常", color: "#a855f7", rgbTxt: "紫灯 4Hz 快闪" };
     if (d.fsm_state === "OCCUPY_ALERT")   return { label: "OCCUPY_ALERT · 疑似长期占座", color: "#ef4444", rgbTxt: "红灯 4Hz 快闪" };
-    if (d.fsm_state === "AWAY_TIMER")     return { label: "AWAY_TIMER · 暂离保留倒计时", color: "#f59e0b", rgbTxt: "黄灯 1Hz 慢闪" };
+    if (d.fsm_state === "AWAY_TIMER") {
+      const rem = (d.remain_s !== null && d.remain_s !== undefined) ? `（剩 ${d.remain_s}s）` : "";
+      return { label: `AWAY_TIMER · 暂离保留倒计时${rem}`, color: "#f59e0b", rgbTxt: "黄灯 1Hz 慢闪" };
+    }
     if (d.fsm_state === "STUDYING") {
       if (d.warn_light || d.warn_posture) return { label: "STUDYING · 在座提醒(偏暗/过近)", color: "#06b6d4", rgbTxt: "青蓝灯柔和慢闪" };
       return { label: "STUDYING · 真人正常学习中", color: "#22c55e", rgbTxt: "绿灯常亮" };
@@ -421,22 +464,37 @@
     document.getElementById("envBadge").textContent =
       "微环境：" + (envMsgs.length ? envMsgs.join(" / ") : "温湿度与声学环境良好");
 
+    updatePeaks(d);
     document.getElementById("jsStatusTag").textContent = d.js_online ? "ONLINE" : "OFFLINE";
+    document.getElementById("jsStatusTag").style.color = d.js_online ? "#22c55e" : "#ef4444";
     document.getElementById("valVib").textContent = `${d.vib_g.toFixed(3)} g`;
+    document.getElementById("descVib").textContent =
+      peaks.vibMax > 0 ? `峰值 ${peaks.vibMax.toFixed(3)}g / 最小 ${peaks.vibMin.toFixed(3)}g（阈值 0.08g）` : "静止底噪约 0.01g，阈值 ≥ 0.08g";
     document.getElementById("barVib").style.width = `${Math.min(100, (d.vib_g / 0.5) * 100)}%`;
 
+    document.getElementById("noiseTag").textContent = d.noise_p2p > 600 ? "偏吵" : "GPIO7";
     document.getElementById("valNoise").textContent = `${d.noise_p2p}`;
+    document.getElementById("descNoise").textContent =
+      peaks.noiseMax > 0 ? `峰值 ${peaks.noiseMax} / 最小 ${peaks.noiseMin}` : "安静 ~210，说话/拍手飙升";
     document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / 2000) * 100)}%`;
 
+    document.getElementById("lightTag").textContent = d.light_raw < 1200 ? "偏暗" : "明亮";
+    document.getElementById("lightTag").style.color = d.light_raw < 1200 ? "#06b6d4" : "#22c55e";
     document.getElementById("valLight").textContent = `${d.light_raw} / 4095`;
-    document.getElementById("descLight").textContent = d.light_raw > 2000 ? "当前状态：高电平" : "当前状态：低电平";
+    document.getElementById("descLight").textContent =
+      peaks.lightMin < 99999 ? `${d.light_raw > 2000 ? "亮(高电平)" : "暗(低电平)"} · 范围 ${peaks.lightMin}~${peaks.lightMax}` : (d.light_raw > 2000 ? "当前状态：高电平" : "当前状态：低电平");
     document.getElementById("barLight").style.width = `${Math.min(100, (d.light_raw / 4095) * 100)}%`;
 
-    document.getElementById("valEnv").textContent = d.temp_c !== null ? `${d.temp_c.toFixed(1)} °C` : "-- °C";
-    document.getElementById("descEnv").textContent = d.hum_pct !== null ? `湿度：${d.hum_pct.toFixed(1)} %RH` : "湿度：-- %RH";
+    document.getElementById("envTag").textContent = (d.temp_c !== null && d.temp_c > 0) ? "ONLINE" : "0x38";
+    document.getElementById("envTag").style.color = (d.temp_c !== null && d.temp_c > 0) ? "#22c55e" : "#8ea0bd";
+    document.getElementById("valEnv").textContent = d.temp_c !== null ? `${d.temp_c.toFixed(2)} °C` : "-- °C";
+    document.getElementById("descEnv").textContent =
+      (d.hum_pct !== null && peaks.humMax > 0)
+        ? `湿度 ${d.hum_pct.toFixed(1)}% · 温 ${peaks.tempMin.toFixed(1)}~${peaks.tempMax.toFixed(1)}°C`
+        : (d.hum_pct !== null ? `湿度：${d.hum_pct.toFixed(1)} %RH` : "湿度：-- %RH");
     document.getElementById("barEnv").style.width = d.hum_pct !== null ? `${Math.min(100, d.hum_pct)}%` : "0%";
 
-    document.getElementById("valDist").textContent = d.dist_cm >= 0 ? `${d.dist_cm.toFixed(1)} cm` : "未接 (-1)";
+    document.getElementById("valDist").textContent = d.dist_cm >= 0 ? `${d.dist_cm.toFixed(1)} cm` : "已停用";
     document.getElementById("barDist").style.width = d.dist_cm >= 0 ? `${Math.min(100, (d.dist_cm / 100) * 100)}%` : "0%";
 
     document.getElementById("valRgb").textContent = vis.rgbTxt;

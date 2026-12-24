@@ -35,7 +35,21 @@ RE_MAIN = re.compile(
     r"(?:\s*\|\s*noise=(\d+))?"
     r"(?:\s*\|\s*temp=([-\d.]+)C\s*\|\s*hum=([-\d.]+)%)?"
     r"\s*\|\s*mode=(DEMO|REAL)"
+    r"(?:\s*\|\s*remain=(\d+)s)?"
 )
+
+
+def detect_esp32_port(fallback: str = "COM9") -> str:
+    """优先自动识别 ESP32-S3 原生 USB Serial/JTAG (303A:1001) 或常见串口芯片。"""
+    ports = list(serial.tools.list_ports.comports())
+    for p in ports:
+        if p.vid == 0x303A:
+            return p.device
+    for p in ports:
+        desc = (p.description or "").upper()
+        if any(k in desc for k in ("CP210", "CH340", "CH343", "USB SERIAL", "UART")):
+            return p.device
+    return fallback
 
 
 class SerialHub:
@@ -65,6 +79,7 @@ class SerialHub:
             "vib_g": 0.0,
             "warn_light": False,
             "warn_posture": False,
+            "remain_s": None,
             "last_line": "",
             "ts": time.time(),
         }
@@ -164,6 +179,7 @@ class SerialHub:
                 self.latest_state["temp_c"] = float(m2.group(9))
                 self.latest_state["hum_pct"] = float(m2.group(10))
             self.latest_state["mode"] = m2.group(11)
+            self.latest_state["remain_s"] = int(m2.group(12)) if m2.group(12) is not None else None
             self.latest_state["warn_light"] = ("WARN_LIGHT" in line)
             self.latest_state["warn_posture"] = ("WARN_POSTURE" in line)
             self.broadcast("state", self.latest_state)
@@ -320,17 +336,18 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     global HUB
     parser = argparse.ArgumentParser(description="DeskGuard Local Serial-to-Web Bridge")
-    parser.add_argument("--port", default="COM10", help="ESP32-S3 COM port (default: COM10)")
+    parser.add_argument("--port", default="auto", help="ESP32-S3 COM port (default: auto detect)")
     parser.add_argument("--baud", type=int, default=115200, help="Baudrate (default: 115200)")
     parser.add_argument("--http-port", type=int, default=8765, help="Web UI port (default: 8765)")
     args = parser.parse_args()
 
-    HUB = SerialHub(args.port, args.baud)
+    target_port = detect_esp32_port("COM9") if args.port.lower() == "auto" else args.port
+    HUB = SerialHub(target_port, args.baud)
     HUB.start()
 
     server = ThreadingHTTPServer(("127.0.0.1", args.http_port), Handler)
     print(f"[DeskGuard Web] 监控界面已启动: http://127.0.0.1:{args.http_port}")
-    print(f"[DeskGuard Web] 正在监听串口: {args.port} @ {args.baud}")
+    print(f"[DeskGuard Web] 正在监听串口: {target_port} @ {args.baud}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
