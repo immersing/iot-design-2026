@@ -197,6 +197,7 @@
     </div>
     <div class="conn-bar">
       <div class="pill" id="connPill"><span class="led"></span><span id="connText">未连接串口</span></div>
+      <div class="pill" id="zbPill"><span class="led"></span><span id="zbText">ZigBee: 未接入</span></div>
       <select id="portSelect" title="选择串口"><option value="COM10">COM10</option></select>
       <button onclick="refreshPorts()">刷新串口</button>
       <button id="simToggleBtn" onclick="toggleSimMode()">模拟演练：关</button>
@@ -479,11 +480,14 @@
       peaks.vibMax > 0 ? `峰值 ${peaks.vibMax.toFixed(3)}g / 最小 ${peaks.vibMin.toFixed(3)}g（阈值 0.08g）` : "静止底噪约 0.01g，阈值 ≥ 0.08g";
     document.getElementById("barVib").style.width = `${Math.min(100, (d.vib_g / 0.5) * 100)}%`;
 
-    document.getElementById("noiseTag").textContent = d.noise_p2p > 600 ? "偏吵" : "GPIO7";
+    document.getElementById("noiseTag").textContent = d.noise_p2p > 1200 ? "偏吵/偏高" : "GPIO7";
+    document.getElementById("noiseTag").style.color = d.noise_p2p > 1200 ? "#f59e0b" : "#22c55e";
     document.getElementById("valNoise").textContent = `${d.noise_p2p}`;
     document.getElementById("descNoise").textContent =
-      peaks.noiseMax > 0 ? `峰值 ${peaks.noiseMax} / 最小 ${peaks.noiseMin}` : "安静 ~210，说话/拍手飙升";
-    document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / 2000) * 100)}%`;
+      peaks.noiseMax > 0
+        ? `avg ${d.noise_avg || 0} · 范围 ${peaks.noiseMin}~${peaks.noiseMax}`
+        : "安静应回落低值，拍手/说话飙升";
+    document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / 4095) * 100)}%`;
 
     const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
     document.getElementById("lightTag").textContent = darkNow ? "偏暗 · 补光" : "明亮";
@@ -505,32 +509,38 @@
         : (d.hum_pct !== null ? `湿度：${d.hum_pct.toFixed(1)} %RH` : "湿度：-- %RH");
     document.getElementById("barEnv").style.width = d.hum_pct !== null ? `${Math.min(100, d.hum_pct)}%` : "0%";
 
+    const zbPill = document.getElementById("zbPill");
+    if (zbPill) {
+      zbPill.classList.toggle("ok", Boolean(state.us_connected));
+      document.getElementById("zbText").textContent = state.us_connected ? `ZigBee ${state.us_port}` : "ZigBee: 未接入";
+    }
     const distUs = d.dist_us || 0;
+    const distSrc = state.us_source || "ESP32";
     const distTagEl = document.getElementById("distTag");
     const distValEl = document.getElementById("valDist");
     const distDescEl = document.getElementById("descDist");
     if (d.dist_cm >= 2.0) {
-      distTagEl.textContent = "有效";
+      distTagEl.textContent = `${distSrc} · 有效`;
       distTagEl.style.color = "#22c55e";
       distValEl.textContent = `${d.dist_cm.toFixed(1)} cm`;
       distValEl.style.color = "#f8fafc";
-      distDescEl.textContent = `原始脉宽: ${distUs} us`;
+      distDescEl.textContent = `来源: ${distSrc} · 脉宽: ${distUs} us`;
       document.getElementById("barDist").style.width = `${Math.min(100, (d.dist_cm / 100) * 100)}%`;
       document.getElementById("barDist").style.background = "#38bdf8";
     } else if (d.dist_cm >= 0) {
-      distTagEl.textContent = "毛刺(<2cm)";
+      distTagEl.textContent = `${distSrc} · 毛刺(<2cm)`;
       distTagEl.style.color = "#f59e0b";
       distValEl.textContent = `${d.dist_cm.toFixed(1)} cm`;
       distValEl.style.color = "#f59e0b";
-      distDescEl.textContent = `原始脉宽: ${distUs} us（低于盲区 2cm）`;
+      distDescEl.textContent = `来源: ${distSrc} · 脉宽: ${distUs} us（低于盲区 2cm）`;
       document.getElementById("barDist").style.width = "4%";
       document.getElementById("barDist").style.background = "#f59e0b";
     } else {
-      distTagEl.textContent = "TIMEOUT";
+      distTagEl.textContent = `${distSrc} · TIMEOUT`;
       distTagEl.style.color = "#ef4444";
       distValEl.textContent = `-1.0 cm`;
       distValEl.style.color = "#94a3b8";
-      distDescEl.textContent = `原始脉宽: ${distUs} us（超时/未收到回波）`;
+      distDescEl.textContent = `来源: ${distSrc} · 脉宽: ${distUs} us（超时/未收到回波）`;
       document.getElementById("barDist").style.width = "0%";
     }
 
@@ -835,7 +845,7 @@
       ctx.stroke();
     };
     drawLine(vibHistory, 0.35, "#22c55e");
-    drawLine(noiseHistory, 1500, "#f59e0b");
+    drawLine(noiseHistory, 4095, "#f59e0b");
   }
 
   function tick(tMs) {

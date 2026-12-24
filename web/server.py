@@ -39,6 +39,11 @@ RE_MAIN = re.compile(
 )
 
 
+RE_US_NODE = re.compile(
+    r"US:\s*([-\d.]+)\s*cm(?:\((\d+)us\))?"
+)
+
+
 def detect_esp32_port(fallback: str = "COM9") -> str:
     """优先自动识别 ESP32-S3 原生 USB Serial/JTAG (303A:1001) 或常见串口芯片。"""
     ports = list(serial.tools.list_ports.comports())
@@ -50,6 +55,18 @@ def detect_esp32_port(fallback: str = "COM9") -> str:
         if any(k in desc for k in ("CP210", "CH340", "CH343", "USB SERIAL", "UART")):
             return p.device
     return fallback
+
+
+def detect_zigbee_port(exclude_port: str = "") -> str:
+    """优先自动识别 ZigBee CC2530 底板常用的 Prolific PL2303 串口（排除 ESP32 串口）。"""
+    ports = list(serial.tools.list_ports.comports())
+    for p in ports:
+        if p.device == exclude_port:
+            continue
+        desc = (p.description or "").upper()
+        if p.vid == 0x067B or "PROLIFIC" in desc or "PL2303" in desc:
+            return p.device
+    return ""
 
 
 class SerialHub:
@@ -67,6 +84,9 @@ class SerialHub:
             "mode": "DEMO",
             "dist_cm": -1.0,
             "dist_us": 0,
+            "us_source": "ESP32",
+            "us_connected": False,
+            "us_port": "",
             "light_raw": 3500,
             "noise_p2p": 0,
             "noise_avg": 0,
@@ -143,8 +163,10 @@ class SerialHub:
 
         m = RE_RAW.search(line)
         if m:
-            self.latest_state["dist_cm"] = float(m.group(1))
-            self.latest_state["dist_us"] = int(m.group(2))
+            if not self.latest_state.get("us_connected"):
+                self.latest_state["dist_cm"] = float(m.group(1))
+                self.latest_state["dist_us"] = int(m.group(2))
+                self.latest_state["us_source"] = "ESP32"
             self.latest_state["light_raw"] = int(m.group(3))
             if m.group(4) is not None:
                 self.latest_state["noise_p2p"] = int(m.group(4))
@@ -165,7 +187,9 @@ class SerialHub:
         m2 = RE_MAIN.search(line)
         if m2:
             self.latest_state["fsm_state"] = m2.group(1)
-            self.latest_state["dist_cm"] = float(m2.group(2))
+            if not self.latest_state.get("us_connected"):
+                self.latest_state["dist_cm"] = float(m2.group(2))
+                self.latest_state["us_source"] = "ESP32"
             self.latest_state["vib_g"] = float(m2.group(3))
             if m2.group(4) is not None:
                 self.latest_state["ax"] = float(m2.group(4))
@@ -238,7 +262,81 @@ class SerialHub:
                 time.sleep(1.5)
 
 
+class UltrasonicNodeHub:
+    """独立 ZigBee CC2530 超声波节点串口桥接：解析 US:xx.xcm(yyyyus) 并实时融合进主状态。"""
+
+    def __init__(self, main_hub: SerialHub, port_name: str = "auto", baudrate: int = 115200):
+        self.main_hub = main_hub
+        self.port_arg = port_name
+        self.baudrate = baudrate
+        self.ser = None
+        self._stop = False
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stop = True
+        if self.ser and self.ser.is_open:
+            try:
+                self.ser.close()
+            except Exception:
+                pass
+
+    def _loop(self):
+        while not self._stop:
+            target = detect_zigbee_port(self.main_hub.port_name) if self.port_arg.lower() == "auto" else self.port_arg
+            if not target:
+                if self.main_hub.latest_state["us_connected"]:
+                    self.main_hub.latest_state["us_connected"] = False
+                    self.main_hub.latest_state["us_source"] = "ESP32"
+                    self.main_hub.broadcast("state", self.main_hub.latest_state)
+                time.sleep(2.0)
+                continue
+
+            if self.ser is None or not self.ser.is_open:
+                try:
+                    self.ser = serial.Serial(target, self.baudrate, timeout=0.35)
+                    self.main_hub.latest_state["us_connected"] = True
+                    self.main_hub.latest_state["us_port"] = target
+                    self.main_hub.latest_state["us_source"] = f"ZigBee({target})"
+                    self.main_hub.broadcast("state", self.main_hub.latest_state)
+                    self.main_hub.broadcast("log", {"line": f"[US-NODE] 已连接 ZigBee 超声波节点 {target} @ {self.baudrate}", "ts": time.time()})
+                except Exception:
+                    self.main_hub.latest_state["us_connected"] = False
+                    time.sleep(2.0)
+                    continue
+
+            try:
+                raw = self.ser.readline()
+                if raw:
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if line:
+                        m = RE_US_NODE.search(line)
+                        if m:
+                            self.main_hub.latest_state["dist_cm"] = float(m.group(1))
+                            self.main_hub.latest_state["dist_us"] = int(m.group(2)) if m.group(2) else 0
+                            self.main_hub.latest_state["us_source"] = f"ZigBee({target})"
+                            self.main_hub.latest_state["us_connected"] = True
+                            self.main_hub.latest_state["ts"] = time.time()
+                            self.main_hub.broadcast("state", self.main_hub.latest_state)
+                        self.main_hub.broadcast("log", {"line": f"[ZB] {line}", "ts": time.time()})
+            except Exception as exc:
+                try:
+                    self.ser.close()
+                except Exception:
+                    pass
+                self.ser = None
+                self.main_hub.latest_state["us_connected"] = False
+                self.main_hub.latest_state["us_source"] = "ESP32"
+                self.main_hub.broadcast("state", self.main_hub.latest_state)
+                self.main_hub.broadcast("log", {"line": f"[US-NODE] 断开 ({exc})，重试中...", "ts": time.time()})
+                time.sleep(2.0)
+
+
 HUB: SerialHub = None
+US_HUB: UltrasonicNodeHub = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -334,9 +432,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global HUB
-    parser = argparse.ArgumentParser(description="DeskGuard Local Serial-to-Web Bridge")
+    global HUB, US_HUB
+    parser = argparse.ArgumentParser(description="DeskGuard Local Dual-Serial-to-Web Bridge")
     parser.add_argument("--port", default="auto", help="ESP32-S3 COM port (default: auto detect)")
+    parser.add_argument("--us-port", default="auto", help="ZigBee CC2530 ultrasonic COM port (default: auto detect PL2303)")
     parser.add_argument("--baud", type=int, default=115200, help="Baudrate (default: 115200)")
     parser.add_argument("--http-port", type=int, default=8765, help="Web UI port (default: 8765)")
     args = parser.parse_args()
@@ -344,15 +443,18 @@ def main():
     target_port = detect_esp32_port("COM9") if args.port.lower() == "auto" else args.port
     HUB = SerialHub(target_port, args.baud)
     HUB.start()
+    US_HUB = UltrasonicNodeHub(HUB, args.us_port, args.baud)
+    US_HUB.start()
 
     server = ThreadingHTTPServer(("127.0.0.1", args.http_port), Handler)
     print(f"[DeskGuard Web] 监控界面已启动: http://127.0.0.1:{args.http_port}")
-    print(f"[DeskGuard Web] 正在监听串口: {target_port} @ {args.baud}")
+    print(f"[DeskGuard Web] 主控 ESP32-S3: {target_port} @ {args.baud} | 副控 ZigBee CS01: {args.us_port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        US_HUB.stop()
         HUB.stop()
         server.server_close()
 
