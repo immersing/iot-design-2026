@@ -230,11 +230,13 @@
       <canvas id="waveCanvas" width="840" height="110"></canvas>
 
       <div class="ctrl-row">
-        <button class="primary" onclick="sendCmd('scan')">🔍 扫描 I2C 总线 (scan)</button>
-        <button onclick="sendCmd('demo')">⏱ 演示 20s (demo)</button>
-        <button onclick="sendCmd('real')">🕒 实际 15m (real)</button>
-        <button onclick="sendCmd('status')">📊 查询 (status)</button>
-        <button onclick="sendCmd('selftest')">🩺 自检 (selftest)</button>
+        <button class="primary" onclick="sendCmd('scan')">🔍 扫 I2C (scan)</button>
+        <button onclick="sendCmd('ustest 11 12')">📡 测超声波 11/12</button>
+        <button onclick="sendCmd('ustest 4 5')">📡 测超声波 4/5</button>
+        <button onclick="sendCmd('demo')">⏱ 演示 20s</button>
+        <button onclick="sendCmd('real')">🕒 实际 15m</button>
+        <button onclick="sendCmd('status')">📊 查询</button>
+        <button onclick="sendCmd('selftest')">🩺 自检</button>
         <button onclick="resetPeaks()">♻️ 重置峰值</button>
       </div>
     </div>
@@ -276,9 +278,9 @@
         </div>
 
         <div class="metric">
-          <div class="metric-label"><span>CS01 超声波（预留）</span><span style="color:var(--muted);">已停用</span></div>
-          <div class="metric-val" id="valDist" style="font-size:16px;padding-top:4px;color:var(--muted);">已停用</div>
-          <div class="metric-desc" id="descDist">当前仅测 JS01/ZY01/GM01/AHT20</div>
+          <div class="metric-label"><span>CS01 超声波测距</span><span id="distTag">实时</span></div>
+          <div class="metric-val" id="valDist">-1.0 cm</div>
+          <div class="metric-desc" id="descDist">脉宽: 0 us（默认轮询 GPIO4/5）</div>
           <div class="bar-track"><div class="bar-fill" id="barDist"></div></div>
         </div>
 
@@ -503,8 +505,34 @@
         : (d.hum_pct !== null ? `湿度：${d.hum_pct.toFixed(1)} %RH` : "湿度：-- %RH");
     document.getElementById("barEnv").style.width = d.hum_pct !== null ? `${Math.min(100, d.hum_pct)}%` : "0%";
 
-    document.getElementById("valDist").textContent = d.dist_cm >= 0 ? `${d.dist_cm.toFixed(1)} cm` : "已停用";
-    document.getElementById("barDist").style.width = d.dist_cm >= 0 ? `${Math.min(100, (d.dist_cm / 100) * 100)}%` : "0%";
+    const distUs = d.dist_us || 0;
+    const distTagEl = document.getElementById("distTag");
+    const distValEl = document.getElementById("valDist");
+    const distDescEl = document.getElementById("descDist");
+    if (d.dist_cm >= 2.0) {
+      distTagEl.textContent = "有效";
+      distTagEl.style.color = "#22c55e";
+      distValEl.textContent = `${d.dist_cm.toFixed(1)} cm`;
+      distValEl.style.color = "#f8fafc";
+      distDescEl.textContent = `原始脉宽: ${distUs} us`;
+      document.getElementById("barDist").style.width = `${Math.min(100, (d.dist_cm / 100) * 100)}%`;
+      document.getElementById("barDist").style.background = "#38bdf8";
+    } else if (d.dist_cm >= 0) {
+      distTagEl.textContent = "毛刺(<2cm)";
+      distTagEl.style.color = "#f59e0b";
+      distValEl.textContent = `${d.dist_cm.toFixed(1)} cm`;
+      distValEl.style.color = "#f59e0b";
+      distDescEl.textContent = `原始脉宽: ${distUs} us（低于盲区 2cm）`;
+      document.getElementById("barDist").style.width = "4%";
+      document.getElementById("barDist").style.background = "#f59e0b";
+    } else {
+      distTagEl.textContent = "TIMEOUT";
+      distTagEl.style.color = "#ef4444";
+      distValEl.textContent = `-1.0 cm`;
+      distValEl.style.color = "#94a3b8";
+      distDescEl.textContent = `原始脉宽: ${distUs} us（超时/未收到回波）`;
+      document.getElementById("barDist").style.width = "0%";
+    }
 
     document.getElementById("valRgb").textContent = vis.rgbTxt;
     document.getElementById("valRgb").style.color = vis.color;

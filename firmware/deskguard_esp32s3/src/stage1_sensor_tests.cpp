@@ -289,6 +289,43 @@ static void runEchoWaveform() {
                   fall / 58.3f);
 }
 
+// 动态引脚测试：ustest <trig> <echo>（不改 pins.h，快速换脚对比排查）
+static void runCustomPinTest(int trigPin, int echoPin) {
+    if (trigPin < 1 || echoPin < 1 || trigPin == echoPin || trigPin > 48 || echoPin > 48) {
+        Serial.println("[US_PIN] 引脚参数无效，示例: ustest 11 12");
+        return;
+    }
+    pinMode(trigPin, OUTPUT);
+    digitalWrite(trigPin, LOW);
+    pinMode(echoPin, INPUT_PULLDOWN);
+    delay(20);
+    Serial.printf("[US_PIN] 切换测试 TRIG=GPIO%d, ECHO=GPIO%d (PULLDOWN), idle=%d\n",
+                  trigPin, echoPin, digitalRead(echoPin));
+    for (int i = 1; i <= 6; i++) {
+        digitalWrite(trigPin, LOW);
+        delayMicroseconds(4);
+        digitalWrite(trigPin, HIGH);
+        delayMicroseconds(15);
+        digitalWrite(trigPin, LOW);
+        uint32_t t0 = micros();
+        uint32_t rise = 0, pw = 0;
+        while ((micros() - t0) < 25000UL) {
+            if (digitalRead(echoPin) == HIGH) {
+                rise = micros() - t0;
+                uint32_t tH = micros();
+                while (digitalRead(echoPin) == HIGH && (micros() - tH) < 25000UL) {}
+                pw = micros() - tH;
+                break;
+            }
+        }
+        const char* tag = (rise == 0) ? "TIMEOUT" : (pw < 116 ? "GLITCH(<2cm)" : "VALID");
+        Serial.printf("  #%02d | rise=%5luus | pw=%5luus | dist=%6.1fcm | %s\n",
+                      i, static_cast<unsigned long>(rise), static_cast<unsigned long>(pw),
+                      pw / 58.3f, tag);
+        delay(65);
+    }
+}
+
 void setup() {
     Serial.begin(SERIAL_BAUD_RATE);
     delay(400);
@@ -325,6 +362,10 @@ void loop() {
             runUltrasonicDiag();
         } else if (cmd == "usecho") {
             runEchoWaveform();
+        } else if (cmd.startsWith("ustest")) {
+            int tp = PIN_US_TRIG, ep = PIN_US_ECHO;
+            sscanf(cmd.c_str(), "ustest %d %d", &tp, &ep);
+            runCustomPinTest(tp, ep);
         }
     }
 
