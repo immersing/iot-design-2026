@@ -318,8 +318,8 @@
             <input type="range" min="1" max="120" step="1" value="45" oninput="simData.dist_cm=parseFloat(this.value);document.getElementById('simDistTxt').textContent=this.value;">
           </div>
           <div class="sim-item">
-            <label><span>模拟光照 (0~4095)</span><span id="simLightTxt">3000</span></label>
-            <input type="range" min="0" max="4095" step="50" value="3000" oninput="simData.light_raw=parseInt(this.value);document.getElementById('simLightTxt').textContent=this.value;">
+            <label><span>模拟光照原始值 (亮小/暗大)</span><span id="simLightTxt">800</span></label>
+            <input type="range" min="0" max="4095" step="50" value="800" oninput="simData.light_raw=parseInt(this.value);document.getElementById('simLightTxt').textContent=this.value;">
           </div>
         </div>
       </div>
@@ -357,18 +357,22 @@
   let simMode = false;
   let forcedState = null;
   const simData = {
-    vib_g: 0.02, noise_p2p: 220, dist_cm: 45, light_raw: 3000,
+    vib_g: 0.02, noise_p2p: 220, dist_cm: 45, light_raw: 800,
     temp_c: 24.0, hum_pct: 52.0, ax: 0.0, ay: 0.0, az: -1.0
   };
+  // 本组 GM01 实测极性：亮=低电平(数值小)，暗=高电平(数值大)
+  function isLightDark(raw) { return raw > 2000; }
+  function lightBrightness(raw) { return Math.max(0, Math.min(1, (4095 - raw) / 4095)); }
 
   const vibHistory = new Array(90).fill(0);
   const noiseHistory = new Array(90).fill(0);
 
+  function noise_high(d) { return d.noise_p2p > 600; }
   function effectiveData() {
     const d = simMode ? { ...state, ...simData, js_online: true } : { ...state };
     if (forcedState) {
       d.fsm_state = forcedState;
-      if (forcedState === "WARN_LIGHT") { d.fsm_state = "STUDYING"; d.warn_light = true; }
+      if (forcedState === "WARN_LIGHT") { d.fsm_state = "STUDYING"; d.warn_light = true; d.light_raw = 3500; }
     } else if (d.fsm_state === "MONITOR") {
       // Derive visual state automatically when running stage1_sensor_tests
       if (d.dist_cm > 0 && d.dist_cm < 5) d.fsm_state = "FAULT_DEGRADED";
@@ -458,11 +462,12 @@
     document.getElementById("topDot").style.boxShadow = `0 0 12px ${vis.color}`;
 
     const envMsgs = [];
-    if (d.noise_p2p > 600) envMsgs.push("周围偏吵");
+    const darkNow = isLightDark(d.light_raw);
+    if (noise_high(d)) envMsgs.push("周围偏吵");
     if (d.temp_c !== null && d.temp_c >= 28) envMsgs.push("温度偏高");
-    if (d.light_raw < 1200) envMsgs.push("光照偏暗");
+    if (darkNow) envMsgs.push("偏暗（台灯已补光）");
     document.getElementById("envBadge").textContent =
-      "微环境：" + (envMsgs.length ? envMsgs.join(" / ") : "温湿度与声学环境良好");
+      "微环境：" + (envMsgs.length ? envMsgs.join(" / ") : "光照、温湿度与声学环境良好");
 
     updatePeaks(d);
     document.getElementById("jsStatusTag").textContent = d.js_online ? "ONLINE" : "OFFLINE";
@@ -478,12 +483,16 @@
       peaks.noiseMax > 0 ? `峰值 ${peaks.noiseMax} / 最小 ${peaks.noiseMin}` : "安静 ~210，说话/拍手飙升";
     document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / 2000) * 100)}%`;
 
-    document.getElementById("lightTag").textContent = d.light_raw < 1200 ? "偏暗" : "明亮";
-    document.getElementById("lightTag").style.color = d.light_raw < 1200 ? "#06b6d4" : "#22c55e";
-    document.getElementById("valLight").textContent = `${d.light_raw} / 4095`;
+    const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
+    document.getElementById("lightTag").textContent = darkNow ? "偏暗 · 补光" : "明亮";
+    document.getElementById("lightTag").style.color = darkNow ? "#06b6d4" : "#22c55e";
+    document.getElementById("valLight").textContent = `${darkNow ? "偏暗" : "明亮"} (${d.light_raw})`;
     document.getElementById("descLight").textContent =
-      peaks.lightMin < 99999 ? `${d.light_raw > 2000 ? "亮(高电平)" : "暗(低电平)"} · 范围 ${peaks.lightMin}~${peaks.lightMax}` : (d.light_raw > 2000 ? "当前状态：高电平" : "当前状态：低电平");
-    document.getElementById("barLight").style.width = `${Math.min(100, (d.light_raw / 4095) * 100)}%`;
+      peaks.lightMin < 99999
+        ? `${darkNow ? "高电平/遮暗" : "低电平/有光"} · 亮度${brightPct}% · 范围 ${peaks.lightMin}~${peaks.lightMax}`
+        : `${darkNow ? "高电平(暗)" : "低电平(亮)"} · 亮度 ${brightPct}%`;
+    document.getElementById("barLight").style.width = `${brightPct}%`;
+    document.getElementById("barLight").style.background = darkNow ? "#f59e0b" : "#22c55e";
 
     document.getElementById("envTag").textContent = (d.temp_c !== null && d.temp_c > 0) ? "ONLINE" : "0x38";
     document.getElementById("envTag").style.color = (d.temp_c !== null && d.temp_c > 0) ? "#22c55e" : "#8ea0bd";
@@ -513,11 +522,12 @@
 
     ctx.clearRect(0, 0, W, H);
 
-    // Ambient lighting based on GM01
-    const lightNorm = Math.max(0.2, Math.min(1.0, d.light_raw / 4095));
-    const grad = ctx.createRadialGradient(W * 0.5, H * 0.4, 30, W * 0.5, H * 0.5, 480);
-    grad.addColorStop(0, `rgba(30, 58, 108, ${0.25 + 0.35 * lightNorm})`);
-    grad.addColorStop(1, "#080e1b");
+    // Ambient lighting based on GM01 (亮=低电平/数值小 -> 环境明亮)
+    const darkNow = isLightDark(d.light_raw);
+    const lightNorm = Math.max(0.08, lightBrightness(d.light_raw));
+    const grad = ctx.createRadialGradient(W * 0.5, H * 0.36, 30, W * 0.5, H * 0.5, 500);
+    grad.addColorStop(0, `rgba(45, 92, 160, ${0.12 + 0.50 * lightNorm})`);
+    grad.addColorStop(1, darkNow ? "#050912" : "#0b1528");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
@@ -595,6 +605,108 @@
       // Book spine accent
       drawBox(-45, -20, 94, 8, 42, 8.5, "#3b82f6", "#1d4ed8", "#1e40af");
     }
+
+    // ---- 4.5. 2.5D Articulated Desk Lamp (turns on warm light when dark / WARN_LIGHT) ----
+    const lampOn = darkNow || d.warn_light;
+    const lampBase = iso(-78, -62, 95);
+    const lampTopBase = iso(-78, -62, 102);
+    const lampElbow = iso(-88, -70, 152);
+    const lampHead = iso(-36, -34, 174);
+    const poolCenter = iso(-18, -10, 95);
+
+    // Warm light pool & conical beam ON the desk (drawn under lamp shade for clean layering)
+    if (lampOn) {
+      const glowPulse = 0.88 + 0.12 * Math.sin(tMs * 0.004);
+      // Tabletop illuminated warm oval
+      const poolGrad = ctx.createRadialGradient(poolCenter[0], poolCenter[1], 6, poolCenter[0], poolCenter[1], 92);
+      poolGrad.addColorStop(0, `rgba(255, 232, 150, ${0.52 * glowPulse})`);
+      poolGrad.addColorStop(0.55, `rgba(255, 210, 110, ${0.22 * glowPulse})`);
+      poolGrad.addColorStop(1, "rgba(255, 210, 110, 0)");
+      ctx.save();
+      ctx.translate(poolCenter[0], poolCenter[1]);
+      ctx.scale(1.18, 0.62);
+      ctx.beginPath();
+      ctx.arc(0, 0, 92, 0, Math.PI * 2);
+      ctx.fillStyle = poolGrad;
+      ctx.fill();
+      ctx.restore();
+
+      // Volumetric light cone from shade down to desk
+      const beamGrad = ctx.createLinearGradient(lampHead[0], lampHead[1] + 6, poolCenter[0], poolCenter[1]);
+      beamGrad.addColorStop(0, `rgba(255, 240, 175, ${0.42 * glowPulse})`);
+      beamGrad.addColorStop(1, "rgba(255, 224, 130, 0.02)");
+      ctx.beginPath();
+      ctx.moveTo(lampHead[0] - 14, lampHead[1] + 6);
+      ctx.lineTo(lampHead[0] + 22, lampHead[1] + 10);
+      ctx.lineTo(poolCenter[0] + 76, poolCenter[1] + 8);
+      ctx.lineTo(poolCenter[0] - 66, poolCenter[1] + 2);
+      ctx.closePath();
+      ctx.fillStyle = beamGrad;
+      ctx.fill();
+    }
+
+    // Lamp base (isometric cylinder/disc)
+    ctx.fillStyle = "#1f2937";
+    ctx.strokeStyle = "#475569";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(lampBase[0], lampBase[1] + 3, 20, 11, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#334155";
+    ctx.beginPath();
+    ctx.ellipse(lampTopBase[0], lampTopBase[1] + 1, 19, 10, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+
+    // Articulated double arm
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(lampTopBase[0], lampTopBase[1]);
+    ctx.lineTo(lampElbow[0], lampElbow[1]);
+    ctx.lineTo(lampHead[0], lampHead[1] - 4);
+    ctx.stroke();
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(lampTopBase[0] - 1, lampTopBase[1]);
+    ctx.lineTo(lampElbow[0] - 1, lampElbow[1]);
+    ctx.lineTo(lampHead[0] - 1, lampHead[1] - 4);
+    ctx.stroke();
+
+    // Elbow joint knob
+    ctx.fillStyle = "#cbd5e1";
+    ctx.beginPath(); ctx.arc(lampElbow[0], lampElbow[1], 4.5, 0, Math.PI * 2); ctx.fill();
+
+    // Lamp shade hood
+    ctx.save();
+    ctx.translate(lampHead[0], lampHead[1]);
+    ctx.rotate(0.22);
+    ctx.beginPath();
+    ctx.moveTo(-10, -8);
+    ctx.lineTo(14, -8);
+    ctx.lineTo(24, 10);
+    ctx.lineTo(-18, 10);
+    ctx.closePath();
+    ctx.fillStyle = lampOn ? "#334155" : "#1e293b";
+    ctx.fill();
+    ctx.strokeStyle = lampOn ? "#fbbf24" : "#64748b";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // Shade bottom diffuser / glowing LED strip
+    ctx.beginPath();
+    ctx.ellipse(3, 10, 21, 5.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = lampOn ? "#fef08a" : "#334155";
+    ctx.fill();
+    ctx.restore();
+
+    // Lamp status micro-label
+    ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = lampOn ? "#fde047" : "#64748b";
+    ctx.textAlign = "center";
+    ctx.fillText(lampOn ? "台灯 · 补光中" : "台灯 · 待机", lampHead[0] + 6, lampHead[1] - 18);
+    ctx.textAlign = "left";
 
     // ---- 5. DeskGuard Terminal & WS2812 Glow Ring ----
     const termX = 48, termY = -62;

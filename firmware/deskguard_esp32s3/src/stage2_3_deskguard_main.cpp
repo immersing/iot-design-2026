@@ -338,7 +338,7 @@ static void updateFsm(uint32_t now) {
                 g_warnLight = false;
                 g_warnPosture = false;
             } else {
-                g_warnLight = (g_lightRaw < LIGHT_LOW_TH);
+                g_warnLight = LIGHT_INVERTED ? (g_lightRaw > LIGHT_DARK_INV_TH) : (g_lightRaw < LIGHT_LOW_TH);
                 if (g_useUltrasonic && g_distCm >= 0.0f && g_distCm < DIST_POSTURE_CM) {
                     if (g_postureStartMs == 0) g_postureStartMs = now;
                     g_warnPosture = (now - g_postureStartMs >= POSTURE_HOLD_MS);

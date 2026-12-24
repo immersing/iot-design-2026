@@ -35,12 +35,13 @@ constexpr float VIB_ACT_TH              = 0.08f;     // 大于此值算一次有
 constexpr float VIB_SHOCK_TH            = 1.20f;     // 大于此值视为猛拍桌子冲击尖峰（过滤）
 
 // ---------- GM01 光敏传感器 ADC 阈值（12 位 0~4095） ----------
-// 注意：不同厂家 GM01 模块可能“越亮越小”或“越亮越大”，周二实测后必要时翻转判断
-// TODO: 周三/周四记录“开灯 / 遮挡 / 手电直射”三组实测值后调整
-constexpr int LIGHT_LOW_TH              = 1200;      // 低于此值提示护眼补光（WARN_LIGHT）
-constexpr int LIGHT_GLARE_TH            = 3850;      // 高于此值视为手电强光直射（LIGHT_GLARE）
-constexpr int LIGHT_STUCK_LOW           = 5;         // 极值卡死下限（疑似断线/短路）
-constexpr int LIGHT_STUCK_HIGH          = 4090;      // 极值卡死上限（疑似断线/短路）
+// 实测极性：本组 GM01 为“越亮数值越小（低电平），越暗数值越大（高电平）”
+constexpr bool LIGHT_INVERTED           = true;      // true=亮低暗高，false=亮高暗低
+constexpr int  LIGHT_LOW_TH             = 1200;      // 非反相时的低光阈值
+constexpr int  LIGHT_DARK_INV_TH        = 2000;      // 反相(亮低暗高)时，高于此值判定为偏暗（WARN_LIGHT）
+constexpr int  LIGHT_GLARE_TH           = 3850;      // 高于此值视为手电强光直射（LIGHT_GLARE，非反相）
+constexpr int  LIGHT_STUCK_LOW          = 5;         // 极值卡死下限（疑似断线/短路）
+constexpr int  LIGHT_STUCK_HIGH         = 4090;      // 极值卡死上限（疑似断线/短路）
 
 // ---------- 状态机时间与故障防抖计数 ----------
 constexpr uint32_t T1_STILL_TO_AWAY_MS  = 5000UL;    // 有物但持续静止多久进暂离（演示易观察）
