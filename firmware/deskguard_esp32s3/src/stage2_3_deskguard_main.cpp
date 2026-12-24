@@ -52,6 +52,9 @@ static int   g_noiseP2P = 0;
 static float g_tempC    = 0.0f;
 static float g_humPct   = 0.0f;
 static bool  g_hasAHT20 = false;
+static bool  g_hasZigbeeUs = false;      // 是否收到 CC2530 串口发来的 US:xx.xcm
+static uint32_t g_lastZbUsMs = 0;        // 最近一次收到 ZigBee 超声波帧的时间
+static String g_zbLineBuf = "";
 
 // 故障标志与防抖计数
 static uint8_t g_cbErrCnt = 0, g_cbOkCnt = 0;
@@ -220,9 +223,50 @@ static void readAHT20BlockingShort() {
     g_tempC  = (rawTmp * 200.0f) / 1048576.0f - 50.0f;
 }
 
+// 从 Serial1 (GPIO18=RX) 非阻塞读取 CC2530 发来的 US:xx.xcm(yyyyus)
+static void pollZigbeeUltrasonic(uint32_t now) {
+    while (Serial1.available()) {
+        char c = static_cast<char>(Serial1.read());
+        if (c == '\r') continue;
+        if (c == '\n') {
+            g_zbLineBuf.trim();
+            if (g_zbLineBuf.startsWith("US:")) {
+                int cmIdx = g_zbLineBuf.indexOf("cm");
+                if (cmIdx > 3) {
+                    float val = g_zbLineBuf.substring(3, cmIdx).toFloat();
+                    g_distCm = val;
+                    g_lastZbUsMs = now;
+                    g_hasZigbeeUs = true;
+                }
+            }
+            g_zbLineBuf = "";
+        } else if (g_zbLineBuf.length() < 48) {
+            g_zbLineBuf += c;
+        }
+    }
+    if (g_hasZigbeeUs && (now - g_lastZbUsMs > 2500UL)) {
+        g_hasZigbeeUs = false;
+    }
+}
+
 static void sampleAllSensors(uint32_t now) {
-    // 1) CB01/CS01（仅当启用时检测故障，未接时不误报紫灯）
-    if (g_useUltrasonic) {
+    // 1) CB01/CS01：优先使用 ZigBee CC2530 UART 传回的实时距离；否则按 g_useUltrasonic 本地读
+    if (g_hasZigbeeUs) {
+        g_cbErrCnt = 0;
+        if (g_distCm >= 0.0f && g_distCm < DIST_BLOCKED_CM) {
+            if (g_cbBlockStartMs == 0) g_cbBlockStartMs = now;
+            if (!g_cbBlocked && (now - g_cbBlockStartMs >= BLOCKED_HOLD_MS)) {
+                g_cbBlocked = true;
+                Serial.println("ERR_CS01_BLOCKED");
+            }
+        } else {
+            g_cbBlockStartMs = 0;
+            if (g_cbBlocked && g_distCm > DIST_UNBLOCK_CM) {
+                g_cbBlocked = false;
+                Serial.println("[RECOVERED] CS01 遮挡解除");
+            }
+        }
+    } else if (g_useUltrasonic) {
         float cm = 0.0f;
         if (readUltrasonic(cm)) {
             g_distCm = cm;
@@ -310,7 +354,7 @@ static void updateFsm(uint32_t now) {
         Serial.println("RECOVERED");
     }
 
-    bool hasObject = g_useUltrasonic ? (g_distCm >= 0.0f && g_distCm <= DIST_EMPTY_CM) : true;
+    bool hasObject = (g_hasZigbeeUs || g_useUltrasonic) ? (g_distCm >= 0.0f && g_distCm <= DIST_EMPTY_CM) : true;
     bool recentAct = ((now - g_lastMotionMs) < T1_STILL_TO_AWAY_MS);
     uint32_t t2Ms  = g_demoMode ? T2_DEMO_MS : T2_REAL_MS;
 
@@ -339,7 +383,7 @@ static void updateFsm(uint32_t now) {
                 g_warnPosture = false;
             } else {
                 g_warnLight = LIGHT_INVERTED ? (g_lightRaw > LIGHT_DARK_INV_TH) : (g_lightRaw < LIGHT_LOW_TH);
-                if (g_useUltrasonic && g_distCm >= 0.0f && g_distCm < DIST_POSTURE_CM) {
+                if ((g_hasZigbeeUs || g_useUltrasonic) && g_distCm >= 0.0f && g_distCm < DIST_POSTURE_CM) {
                     if (g_postureStartMs == 0) g_postureStartMs = now;
                     g_warnPosture = (now - g_postureStartMs >= POSTURE_HOLD_MS);
                 } else {
@@ -461,6 +505,7 @@ void setup() {
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
     Wire.setTimeOut(I2C_TIMEOUT_MS);
+    Serial1.begin(SERIAL_BAUD_RATE, SERIAL_8N1, PIN_ZB_RX, PIN_ZB_TX);  // 接收 CC2530 超声波帧
 
     initWatchdog();
     rgbFlashWhiteTwice();
@@ -481,6 +526,7 @@ void loop() {
 
     handleBootButton();
     handleSerialCommand(now);
+    pollZigbeeUltrasonic(now);
 
     if (now - g_lastSampleMs >= SAMPLE_INTERVAL_MS) {
         g_lastSampleMs = now;

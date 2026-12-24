@@ -34,6 +34,10 @@ constexpr uint8_t PIN_LIGHT_AO = 6;
 // 4) 噪音传感器 ZY01（使用 ADC1_CH6，3.3V 供电，采样 20ms 峰峰值）
 constexpr uint8_t PIN_NOISE_AO = 7;
 
+// 5) 副控 ZigBee CC2530 超声波节点 UART 接入（直连 CC2530 P0_3 TX，均为 3.3V 电平）
+constexpr uint8_t PIN_ZB_RX    = 18;
+constexpr uint8_t PIN_ZB_TX    = 17;
+
 // ---------- 可选扩展 ----------
 // 预留外接有源蜂鸣器引脚（非必接项，默认不启用）
 constexpr uint8_t PIN_BUZZER = 13;
