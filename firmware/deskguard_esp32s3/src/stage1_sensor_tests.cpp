@@ -218,6 +218,77 @@ static int readNoisePeakToPeak(int& outRawCenter) {
     return (maxVal >= minVal) ? (maxVal - minVal) : 0;
 }
 
+// 连续 10 次超声波诊断：打印触发前 ECHO 静态电平 + 原始脉宽(us) + 换算距离
+static void runUltrasonicDiag() {
+    Serial.println("[US_DIAG] 开始连续 10 次超声波回波诊断 (GPIO4=TRIG, GPIO5=ECHO, PULLDOWN)...");
+    for (int i = 1; i <= 10; i++) {
+        int idleLevel = digitalRead(PIN_US_ECHO);
+        digitalWrite(PIN_US_TRIG, LOW);
+        delayMicroseconds(4);
+        digitalWrite(PIN_US_TRIG, HIGH);
+        delayMicroseconds(10);
+        digitalWrite(PIN_US_TRIG, LOW);
+        uint32_t dur = pulseIn(PIN_US_ECHO, HIGH, US_TIMEOUT_US);
+        float cm = (dur == 0) ? -1.0f : (dur / 58.3f);
+        const char* tag = (dur == 0) ? "TIMEOUT" : (dur < 116 ? "GLITCH(<2cm)" : "VALID");
+        Serial.printf("  #%02d | echo_idle=%d | dur=%5luus | dist=%6.1fcm | %s\n",
+                      i, idleLevel, static_cast<unsigned long>(dur), cm, tag);
+        delay(65); // HC-SR04 官方建议测量间隔 >= 60ms
+    }
+    Serial.println("[US_DIAG] 结束。");
+}
+
+// 波形边沿抓拍：触发后记录 25ms 内 GPIO5 的前 8 次电平跳变时间戳(us)
+static void runEchoWaveform() {
+    Serial.println("[US_WAVE] 触发前检查 GPIO4(TRIG)/GPIO5(ECHO)...");
+    // 1) 正常方向 TRIG=4 -> ECHO=5
+    digitalWrite(PIN_US_TRIG, LOW);
+    delayMicroseconds(20);
+    int idle5 = digitalRead(PIN_US_ECHO);
+    digitalWrite(PIN_US_TRIG, HIGH);
+    delayMicroseconds(15);
+    digitalWrite(PIN_US_TRIG, LOW);
+    uint32_t t0 = micros();
+    int last = digitalRead(PIN_US_ECHO);
+    uint32_t ts[12];
+    int lv[12];
+    int n = 0;
+    while ((micros() - t0) < 25000UL && n < 12) {
+        int v = digitalRead(PIN_US_ECHO);
+        if (v != last) {
+            ts[n] = micros() - t0;
+            lv[n] = v;
+            n++;
+            last = v;
+        }
+    }
+    Serial.printf("  idle_echo=%d | 25ms 内跳变次数=%d\n", idle5, n);
+    for (int i = 0; i < n; i++) {
+        Serial.printf("    edge #%d: t=%5luus -> %d\n", i + 1, static_cast<unsigned long>(ts[i]), lv[i]);
+    }
+    // 2) 测试更宽 20us TRIG + 长等待
+    delay(70);
+    Serial.printf("  [70ms 后复测] echo=%d, 仅测 >50us 脉冲: ", digitalRead(PIN_US_ECHO));
+    digitalWrite(PIN_US_TRIG, HIGH);
+    delayMicroseconds(20);
+    digitalWrite(PIN_US_TRIG, LOW);
+    uint32_t tw = micros();
+    uint32_t rise = 0, fall = 0;
+    while ((micros() - tw) < 30000UL) {
+        if (digitalRead(PIN_US_ECHO) == HIGH) {
+            rise = micros() - tw;
+            uint32_t tH = micros();
+            while (digitalRead(PIN_US_ECHO) == HIGH && (micros() - tH) < 25000UL) {}
+            uint32_t pw = micros() - tH;
+            if (pw >= 50UL) { fall = pw; break; }
+        }
+    }
+    Serial.printf("rise=%luus, valid_pw=%luus (%.1fcm)\n",
+                  static_cast<unsigned long>(rise),
+                  static_cast<unsigned long>(fall),
+                  fall / 58.3f);
+}
+
 void setup() {
     Serial.begin(SERIAL_BAUD_RATE);
     delay(400);
@@ -227,7 +298,7 @@ void setup() {
 
     pinMode(PIN_US_TRIG, OUTPUT);
     digitalWrite(PIN_US_TRIG, LOW);
-    pinMode(PIN_US_ECHO, INPUT);
+    pinMode(PIN_US_ECHO, INPUT_PULLDOWN);
     analogReadResolution(12);
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
@@ -250,6 +321,10 @@ void loop() {
         cmd.toLowerCase();
         if (cmd == "scan") {
             scanI2CAndIdentify();
+        } else if (cmd == "usdiag") {
+            runUltrasonicDiag();
+        } else if (cmd == "usecho") {
+            runEchoWaveform();
         }
     }
 
