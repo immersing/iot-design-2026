@@ -50,6 +50,9 @@ static float g_ax = 0.0f, g_ay = 0.0f, g_az = -1.0f;
 static float g_vibG     = 0.0f;
 static int   g_lightRaw = 3500;
 static int   g_noiseP2P = 0;
+static int   g_noiseMin = 4095, g_noiseMax = 0, g_noiseAvg = 0;
+static int   g_nWinMin = 4095, g_nWinMax = 0;
+static uint32_t g_nWinSum = 0, g_nWinCnt = 0;
 static float g_tempC    = 0.0f;
 static float g_humPct   = 0.0f;
 static bool  g_hasAHT20 = false;
@@ -194,15 +197,28 @@ static bool readAccelMMA8451(float& outVibG) {
     return true;
 }
 
-static int readNoisePeakToPeak() {
+static void sampleNoiseWindow() {
     uint32_t t0 = millis();
-    int minVal = 4095, maxVal = 0;
-    while (millis() - t0 < 15UL) {
+    while (millis() - t0 < 20UL) {
         int v = analogRead(PIN_NOISE_AO);
-        if (v < minVal) minVal = v;
-        if (v > maxVal) maxVal = v;
+        if (v < g_nWinMin) g_nWinMin = v;
+        if (v > g_nWinMax) g_nWinMax = v;
+        g_nWinSum += static_cast<uint32_t>(v);
+        g_nWinCnt++;
     }
-    return (maxVal >= minVal) ? (maxVal - minVal) : 0;
+    if (g_nWinCnt > 0) {
+        g_noiseMin = g_nWinMin;
+        g_noiseMax = g_nWinMax;
+        g_noiseAvg = static_cast<int>(g_nWinSum / g_nWinCnt);
+        g_noiseP2P = (g_nWinMax >= g_nWinMin) ? (g_nWinMax - g_nWinMin) : 0;
+    }
+}
+
+static void resetNoiseWindow() {
+    g_nWinMin = 4095;
+    g_nWinMax = 0;
+    g_nWinSum = 0;
+    g_nWinCnt = 0;
 }
 
 static void readAHT20BlockingShort() {
@@ -336,8 +352,8 @@ static void sampleAllSensors(uint32_t now) {
     // 3) GM01 光敏（当前模块为开关量/高电平亮，低于阈值视为偏暗）
     g_lightRaw = analogRead(PIN_LIGHT_AO);
 
-    // 4) ZY01 噪音峰峰值
-    g_noiseP2P = readNoisePeakToPeak();
+    // 4) ZY01 噪音全周期累积峰峰值 + 均值（消除 97% 盲窗）
+    sampleNoiseWindow();
 
     // 5) AHT20 每 2 秒更新一次温湿度
     if (g_hasAHT20 && (now - g_lastAhtMs >= 2000UL)) {
@@ -449,7 +465,9 @@ static void printStatus(uint32_t now) {
     }
     if (g_warnLight)   Serial.print(" | WARN_LIGHT");
     if (g_warnPosture) Serial.print(" | WARN_POSTURE");
+    Serial.printf(" | nstat=%d-%d/%d", g_noiseMin, g_noiseMax, g_noiseAvg);
     Serial.printf(" | zb=%lu", static_cast<unsigned long>(g_zbByteCnt));
+    resetNoiseWindow();
     if (g_zbLastLine.length() > 0) {
         Serial.printf("(%s)", g_zbLastLine.c_str());
     } else if (g_zbByteCnt > 0) {
@@ -604,6 +622,15 @@ void loop() {
     handleBootButton();
     handleSerialCommand(now);
     pollZigbeeUltrasonic(now);
+
+    // 连续高速采样 ZY01（零盲窗捕捉每一次拍手/噪音峰值）
+    {
+        int nv = analogRead(PIN_NOISE_AO);
+        if (nv < g_nWinMin) g_nWinMin = nv;
+        if (nv > g_nWinMax) g_nWinMax = nv;
+        g_nWinSum += static_cast<uint32_t>(nv);
+        g_nWinCnt++;
+    }
 
     if (now - g_lastSampleMs >= SAMPLE_INTERVAL_MS) {
         g_lastSampleMs = now;

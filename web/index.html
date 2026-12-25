@@ -497,8 +497,11 @@
   const vibHistory = new Array(90).fill(0);
   const noiseHistory = new Array(90).fill(0);
   let lastLoudMs = 0;  // 拍手/喧哗峰值保持 1.4s，便于肉眼看清静音气泡
+  const NOISE_TALK_TH = 400;   // 安静基线约 315~344，超过 400 起黄波
+  const NOISE_LOUD_TH = 550;   // 超过 550 触发红浪 + 请保持安静气泡
+  const NOISE_SCALE_MAX = 1500; // 收紧量程（原 4095），放大曲线与进度条动态视觉
 
-  function noise_high(d) { return d.noise_p2p > 1200; }
+  function noise_high(d) { return d.noise_p2p > NOISE_LOUD_TH; }
   function effectiveData() {
     const d = simMode ? { ...state, ...simData, js_online: true } : { ...state };
     if (forcedState) {
@@ -658,14 +661,15 @@
       peaks.vibMax > 0 ? `峰值 ${peaks.vibMax.toFixed(3)}g / 最小 ${peaks.vibMin.toFixed(3)}g（阈值 0.08g）` : "静止底噪约 0.01g，阈值 ≥ 0.08g";
     document.getElementById("barVib").style.width = `${Math.min(100, (d.vib_g / 0.5) * 100)}%`;
 
-    document.getElementById("noiseTag").textContent = d.noise_p2p > 1200 ? "偏吵/偏高" : "GPIO7";
-    document.getElementById("noiseTag").style.color = d.noise_p2p > 1200 ? "#f59e0b" : "#22c55e";
+    document.getElementById("noiseTag").textContent = d.noise_p2p > NOISE_LOUD_TH ? "偏吵/请静音" : (d.noise_p2p >= NOISE_TALK_TH ? "有声响" : "安静");
+    document.getElementById("noiseTag").style.color = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : (d.noise_p2p >= NOISE_TALK_TH ? "#f59e0b" : "#22c55e");
     document.getElementById("valNoise").textContent = `${d.noise_p2p}`;
     document.getElementById("descNoise").textContent =
       peaks.noiseMax > 0
-        ? `avg ${d.noise_avg || 0} · 范围 ${peaks.noiseMin}~${peaks.noiseMax}`
-        : "安静应回落低值，拍手/说话飙升";
-    document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / 4095) * 100)}%`;
+        ? `基线~330 · 阈值>${NOISE_LOUD_TH} · 范围 ${peaks.noiseMin}~${peaks.noiseMax}`
+        : `安静约 330，>${NOISE_TALK_TH} 黄波，>${NOISE_LOUD_TH} 红浪告警`;
+    document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / NOISE_SCALE_MAX) * 100)}%`;
+    document.getElementById("barNoise").style.background = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b";
 
     const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
     document.getElementById("lightTag").textContent = darkNow ? "偏暗 · 补光" : "明亮";
@@ -1027,11 +1031,11 @@
     const [lx, ly] = iso(termX + 18, termY + 15, 113);
 
     // Acoustic ripple rings around terminal (Scheme C: zero extra desk objects!)
-    // Quiet (<450): completely clean; Talk (450~1200): soft yellow waves; Loud (>1200): fast red multi-waves + bubble
+    // Quiet (<400): clean; Talk (400~550): soft yellow waves; Loud (>550): fast red multi-waves + bubble
     const nVal = d.noise_p2p || 0;
-    if (nVal > 1200) lastLoudMs = tMs;
-    const isLoudBurst = nVal > 1200 || (lastLoudMs > 0 && tMs - lastLoudMs < 1400);
-    if (isLoudBurst || nVal >= 450) {
+    if (nVal > NOISE_LOUD_TH) lastLoudMs = tMs;
+    const isLoudBurst = nVal > NOISE_LOUD_TH || (lastLoudMs > 0 && tMs - lastLoudMs < 1400);
+    if (isLoudBurst || nVal >= NOISE_TALK_TH) {
       const waveCnt = isLoudBurst ? 3 : 2;
       const maxR = isLoudBurst ? 118 : 74;
       const speed = isLoudBurst ? 0.0014 : 0.00075;
@@ -1266,8 +1270,8 @@
     const W = c.width, H = c.height;
     ctx.clearRect(0, 0, W, H);
 
-    // Dashed noise threshold reference line (1200 / 4095)
-    const thY = H - 8 - Math.min(1, 1200 / 4095) * (H - 16);
+    // Dashed noise threshold reference line (NOISE_LOUD_TH / NOISE_SCALE_MAX)
+    const thY = H - 8 - Math.min(1, NOISE_LOUD_TH / NOISE_SCALE_MAX) * (H - 16);
     ctx.save();
     ctx.setLineDash([5, 4]);
     ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
@@ -1276,7 +1280,7 @@
     ctx.setLineDash([]);
     ctx.font = "10.5px Consolas, 'Microsoft YaHei', sans-serif";
     ctx.fillStyle = "rgba(252, 165, 165, 0.85)";
-    ctx.fillText("偏吵阈值 1200", 8, thY - 4);
+    ctx.fillText(`偏吵阈值 ${NOISE_LOUD_TH}`, 8, thY - 4);
     ctx.restore();
 
     const drawLine = (arr, maxVal, color) => {
@@ -1292,7 +1296,7 @@
     };
     drawLine(vibHistory, 0.35, "#22c55e");
     const lastNoise = noiseHistory[noiseHistory.length - 1] || 0;
-    drawLine(noiseHistory, 4095, lastNoise > 1200 ? "#ef4444" : "#f59e0b");
+    drawLine(noiseHistory, NOISE_SCALE_MAX, lastNoise > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b");
   }
 
   function tick(tMs) {
