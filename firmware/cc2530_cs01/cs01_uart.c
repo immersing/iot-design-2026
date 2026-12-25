@@ -57,6 +57,12 @@ SBIT_BIT(0x93) P1_3;
 #define PIN_ECHO   P1_3   /* CS01 ECHO */
 
 #define US_TIMEOUT_TICKS   25000U  /* 25ms ≈ 4.2m */
+#define US_MIN_VALID_US      116U  /* 2.0cm：过滤盲区/余振假脉冲 */
+#define US_MAX_VALID_US    23200U  /* 400cm：物理量程上限 */
+#define US_BURST_SAMPLES       5U  /* 每轮 5 次采样取中值（彻底滤除单帧跳变与漏波） */
+#define US_MIN_ACCEPT_CNT      2U  /* 至少 2 次有效回波才更新，过滤孤立 n=1 假脉冲 */
+#define US_INTER_PING_MS      45U  /* 两次发波间隔 45ms，兼顾消振与响应速度 */
+#define US_HOLD_MISSES         3U  /* 连续 <=3 轮弱回波保持上次有效值，避免闪烁 */
 
 static void init_clock_32m(void) {
     /* 对齐 WeBee 官方例程 experiment3.c 的时钟切换顺序 */
@@ -197,31 +203,83 @@ static void init_gpio(void) {
     PIN_LED2 = 1;
 }
 
+static uint16_t measure_filtered_echo_us(uint8_t *out_valid_cnt) {
+    uint16_t vals[US_BURST_SAMPLES];
+    uint8_t  n = 0U;
+    uint8_t  i, j;
+
+    for (i = 0U; i < US_BURST_SAMPLES; i++) {
+        uint16_t pw = measure_echo_us();
+        if (pw >= US_MIN_VALID_US && pw <= US_MAX_VALID_US) {
+            vals[n++] = pw;
+        }
+        if (i + 1U < US_BURST_SAMPLES) {
+            delay_ms(US_INTER_PING_MS);
+        }
+    }
+
+    *out_valid_cnt = n;
+    if (n < US_MIN_ACCEPT_CNT) {
+        return 0U;
+    }
+
+    /* 简单插入排序取中值（抗偶发远壁跳变和近距毛刺） */
+    for (i = 1U; i < n; i++) {
+        uint16_t key = vals[i];
+        j = i;
+        while (j > 0U && vals[j - 1U] > key) {
+            vals[j] = vals[j - 1U];
+            j--;
+        }
+        vals[j] = key;
+    }
+    return vals[n / 2U];
+}
+
 void main(void) {
+    uint16_t last_good_pw = 0U;
+    uint8_t  miss_cnt = 0U;
+
     init_clock_32m();
     init_timer1_1us();
     init_gpio();
     init_uart0_115200();
 
-    uart0_puts("\r\n[CC2530] DeskGuard CS01 Ultrasonic Node Ready (P1_2=TRIG, P1_3=ECHO)\r\n");
+    uart0_puts("\r\n[CC2530] DeskGuard CS01 Ultrasonic Node Ready (P1_2=TRIG, P1_3=ECHO, 5-ping median)\r\n");
 
     /* 上电闪两次 LED1 指示启动成功 */
     for (uint8_t k = 0; k < 2; k++) {
-        PIN_LED1 = 0;
-        delay_ms(80U);
         PIN_LED1 = 1;
+        delay_ms(80U);
+        PIN_LED1 = 0;
         delay_ms(80U);
     }
 
     while (1) {
-        uint16_t pw = measure_echo_us();
+        uint8_t  valid_cnt = 0U;
+        uint16_t pw = measure_filtered_echo_us(&valid_cnt);
+
         if (pw == 0U) {
-            uart0_puts("US:-1.0cm(0us) i=");
-            uart0_put_u32(g_last_idle_echo);
-            uart0_puts("\r\n");
-            PIN_LED1 = 0;  /* WeBee 核心板 LED1 高电平点亮：超时灭 */
+            if (last_good_pw > 0U && miss_cnt < US_HOLD_MISSES) {
+                miss_cnt++;
+                pw = last_good_pw;
+            } else {
+                last_good_pw = 0U;
+                uart0_puts("US:-1.0cm(0us) n=0 i=");
+                uart0_put_u32(g_last_idle_echo);
+                uart0_puts("\r\n");
+                PIN_LED1 = 0;  /* WeBee 核心板 LED1 高电平点亮：超时灭 */
+                PIN_LED2 = !PIN_LED2;
+                delay_ms(US_INTER_PING_MS);
+                continue;
+            }
         } else {
-            /* dist_cm * 10 = pw * 10 / 58 (纯整数运算，无浮点开销) */
+            last_good_pw = pw;
+            miss_cnt = 0U;
+        }
+
+        /* 输出本轮 5 次采样中值滤波结果（pw*10/58，纯整数运算） */
+        {
             uint32_t d10 = ((uint32_t)pw * 10U) / 58U;
             uint32_t whole = d10 / 10U;
             uint32_t frac  = d10 % 10U;
@@ -231,17 +289,15 @@ void main(void) {
             uart0_put_u32(frac);
             uart0_puts("cm(");
             uart0_put_u32(pw);
-            uart0_puts("us) r=");
+            uart0_puts("us) n=");
+            uart0_put_u32(valid_cnt);
+            uart0_puts(" r=");
             uart0_put_u32(g_last_rise_us);
-            uart0_puts(" e=");
-            uart0_put_u32(g_last_edges);
-            uart0_puts(" i=");
-            uart0_put_u32(g_last_idle_echo);
             uart0_puts("\r\n");
             /* 有效距离(>2cm)点亮 LED1 */
-            PIN_LED1 = (pw >= 116U) ? 1 : 0;
+            PIN_LED1 = 1;
         }
         PIN_LED2 = !PIN_LED2;  /* 心跳翻转：证明主循环与串口持续运行 */
-        delay_ms(300U);
+        delay_ms(US_INTER_PING_MS);
     }
 }
