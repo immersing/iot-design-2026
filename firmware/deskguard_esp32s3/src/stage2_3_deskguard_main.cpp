@@ -470,17 +470,29 @@ static void sampleAllSensors(uint32_t now) {
         }
     }
 
-    // 3) GM01 光敏（本组实物为两态开关量：亮≈165 / 暗≈3500；仅高位 >=4090 判开路/卡死，避免正常亮误报强光）
+    // 3) GM01 光敏（已切到真实模拟量 P0_4，实测三档：强光 60~199 / 正常 520~665 / 偏暗 3400~3700）
     g_lightRaw = analogRead(PIN_LIGHT_AO);
-    g_gmGlare = false;
-    if (g_lightRaw < LIGHT_STUCK_HIGH) {
+    if (g_lightRaw <= 250) {
+        g_glareOkCnt = 0;
         g_gmErrCnt = 0;
+        if (!g_gmGlare && ++g_glareCnt >= 3) {
+            g_gmGlare = true;
+            Serial.printf("[WARN] WARN_LIGHT_GLARE 检测到强光直射 (%d)\n", g_lightRaw);
+        }
+    } else if (g_lightRaw >= 380 && g_lightRaw < LIGHT_STUCK_HIGH) {
+        g_glareCnt = 0;
+        g_gmErrCnt = 0;
+        if (g_gmGlare && ++g_glareOkCnt >= RECOVER_COUNT_TH) {
+            g_gmGlare = false;
+            Serial.println("[RECOVERED] GM01 强光直射解除");
+        }
         if (g_gmStuck && ++g_gmOkCnt >= RECOVER_COUNT_TH) {
             g_gmStuck = false;
             Serial.println("[RECOVERED] GM01 光敏读数恢复正常");
         }
-    } else {
+    } else if (g_lightRaw >= LIGHT_STUCK_HIGH) {
         g_gmOkCnt = 0;
+        g_glareCnt = 0;
         if (!g_gmStuck && ++g_gmErrCnt >= 10) {
             g_gmStuck = true;
             Serial.printf("[FAULT] ERR_GM01_STUCK 光敏读数高位卡死 (%d)\n", g_lightRaw);
@@ -633,6 +645,7 @@ static void printStatus(uint32_t now) {
     if (g_jsFault)    addF("ERR_JS01_NACK");
     if (g_jsStuck)    addF("ERR_JS01_STUCK");
     if (g_gmStuck)    addF("ERR_GM01_STUCK");
+    if (g_gmGlare)    addF("WARN_LIGHT_GLARE");
     if (g_zyStuck)    addF("ERR_ZY01_STUCK");
     if (g_ahtFault)   addF("ERR_AHT20_NACK");
     if (g_ahtRange)   addF("ERR_AHT20_RANGE");

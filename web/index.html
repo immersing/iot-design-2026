@@ -843,9 +843,10 @@
     document.getElementById("barNoise").style.background = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b";
 
     const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
-    document.getElementById("lightTag").textContent = darkNow ? "偏暗 · 补光" : "明亮";
-    document.getElementById("lightTag").style.color = darkNow ? "#06b6d4" : "#22c55e";
-    document.getElementById("valLight").textContent = `${darkNow ? "偏暗" : "明亮"} (${d.light_raw})`;
+    const isGlareNow = d.light_raw <= 250;
+    document.getElementById("lightTag").textContent = isGlareNow ? "强光直射!" : (darkNow ? "偏暗 · 补光" : "明亮");
+    document.getElementById("lightTag").style.color = isGlareNow ? "#f59e0b" : (darkNow ? "#06b6d4" : "#22c55e");
+    document.getElementById("valLight").textContent = `${isGlareNow ? "强光" : (darkNow ? "偏暗" : "明亮")} (${d.light_raw})`;
     document.getElementById("descLight").textContent =
       peaks.lightMin < 99999
         ? `${darkNow ? "高电平/遮暗" : "低电平/有光"} · 亮度${brightPct}% · 范围 ${peaks.lightMin}~${peaks.lightMax}`
