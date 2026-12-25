@@ -473,34 +473,21 @@ static void sampleAllSensors(uint32_t now) {
         }
     }
 
-    // 3) GM01 光敏（使用 loop() 全 100ms 周期均值，彻底抵消教室灯 50Hz/100Hz 频闪；6 次=0.6s 防抖）
+    // 3) GM01 光敏（P2_0 LM393 稳态开关量：亮≈165 / 暗≈3500；仅 >=4090 判开路/高位卡死，零误报）
     if (g_lWinCnt > 0) {
         g_lightRaw = static_cast<int>(g_lWinSum / g_lWinCnt);
         g_lWinSum = 0;
         g_lWinCnt = 0;
     }
-    int glareClr = g_lightGlareTh + 45;
-    if (g_lightRaw <= g_lightGlareTh) {
-        g_glareOkCnt = 0;
+    g_gmGlare = false;
+    if (g_lightRaw < LIGHT_STUCK_HIGH) {
         g_gmErrCnt = 0;
-        if (!g_gmGlare && ++g_glareCnt >= 6) {
-            g_gmGlare = true;
-            Serial.printf("[WARN] WARN_LIGHT_GLARE 检测到强光直射 (%d <= %d)\n", g_lightRaw, g_lightGlareTh);
-        }
-    } else if (g_lightRaw >= glareClr && g_lightRaw < LIGHT_STUCK_HIGH) {
-        g_glareCnt = 0;
-        g_gmErrCnt = 0;
-        if (g_gmGlare && ++g_glareOkCnt >= 4) {
-            g_gmGlare = false;
-            Serial.println("[RECOVERED] GM01 强光直射解除");
-        }
         if (g_gmStuck && ++g_gmOkCnt >= RECOVER_COUNT_TH) {
             g_gmStuck = false;
             Serial.println("[RECOVERED] GM01 光敏读数恢复正常");
         }
-    } else if (g_lightRaw >= LIGHT_STUCK_HIGH) {
+    } else {
         g_gmOkCnt = 0;
-        g_glareCnt = 0;
         if (!g_gmStuck && ++g_gmErrCnt >= 10) {
             g_gmStuck = true;
             Serial.printf("[FAULT] ERR_GM01_STUCK 光敏读数高位卡死 (%d)\n", g_lightRaw);
@@ -653,7 +640,6 @@ static void printStatus(uint32_t now) {
     if (g_jsFault)    addF("ERR_JS01_NACK");
     if (g_jsStuck)    addF("ERR_JS01_STUCK");
     if (g_gmStuck)    addF("ERR_GM01_STUCK");
-    if (g_gmGlare)    addF("WARN_LIGHT_GLARE");
     if (g_zyStuck)    addF("ERR_ZY01_STUCK");
     if (g_ahtFault)   addF("ERR_AHT20_NACK");
     if (g_ahtRange)   addF("ERR_AHT20_RANGE");

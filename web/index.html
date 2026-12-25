@@ -382,12 +382,9 @@
         </div>
 
         <div class="metric" id="cardLight">
-          <div class="metric-label">
-            <span>GM01 桌面光照</span>
-            <span><span id="lightTag">GPIO6</span> <button style="padding:1px 6px;font-size:10px;border-radius:5px;margin-left:4px;" onclick="calibrateLightBase()" title="以当前正常室内光自动计算强光与偏暗阈值">校光</button></span>
-          </div>
+          <div class="metric-label"><span>GM01 桌面光照 (P2_0)</span><span id="lightTag">GPIO6</span></div>
           <div class="metric-val" id="valLight">--</div>
-          <div class="metric-desc" id="descLight">模拟量 P0_4 · 三档光照检测</div>
+          <div class="metric-desc" id="descLight">开关量明暗判定（亮≈165 / 暗≈3500）</div>
           <div class="bar-track"><div class="bar-fill" id="barLight" style="background:var(--cyan);"></div></div>
         </div>
 
@@ -494,32 +491,10 @@
     vib_g: 0.02, noise_p2p: 220, dist_cm: 45, light_raw: 800,
     temp_c: 24.0, hum_pct: 52.0, ax: 0.0, ay: 0.0, az: -1.0
   };
-  // 本组 GM01 模拟量(P0_4)实测极性：亮=数值小，暗=数值大
-  // 每次打开网页始终对齐 ESP32-S3 固件默认黄金三档（强光<=120 / 正常121~600 / 偏暗>600），避免旧 localStorage 锁死
-  let lightGlareTh = 120;
-  let lightDarkTh  = 600;
-  localStorage.removeItem("deskguard_light_glare");
-  localStorage.removeItem("deskguard_light_dark");
-  localStorage.removeItem("deskguard_light_glare_v2");
-  localStorage.removeItem("deskguard_light_dark_v2");
-  localStorage.removeItem("deskguard_light_glare_v3");
-  localStorage.removeItem("deskguard_light_dark_v3");
+  // 本组 GM01 P2_0 开关量实测极性：亮≈165，暗≈3500（抗频闪零抖动）
+  let lightDarkTh = 1500;
   function isLightDark(raw) { return raw > lightDarkTh; }
-  function isLightGlare(raw) { return raw <= lightGlareTh; }
-  function lightBrightness(raw) {
-    const r = Math.max(0, Math.min(4095, raw || 0));
-    return Math.max(0, Math.min(1, 1 - Math.log10(1 + r) / Math.log10(4096)));
-  }
-
-  function calibrateLightBase() {
-    const d = effectiveData();
-    const cur = Math.max(100, Math.min(1500, Math.round(d.light_raw || 215)));
-    lightGlareTh = Math.max(30, Math.min(Math.round(cur * 0.55), cur - 60));
-    lightDarkTh  = Math.min(3000, Math.max(cur + 320, Math.round(cur * 2.5)));
-    if (state.connected && !simMode) sendCmd(`lth ${lightGlareTh} ${lightDarkTh}`);
-    appendLog(`[CAL] 本次会话 GM01 正常光基线=${cur}（强光 ≤${lightGlareTh}，偏暗 >${lightDarkTh}）`);
-    updateUI();
-  }
+  function lightBrightness(raw) { return isLightDark(raw) ? 0.12 : 0.92; }
 
   // 桌面有无物品实时判定（带 ±3cm 滞回防抖，阈值保存在浏览器 localStorage）
   let deskThresholdCm = Number(localStorage.getItem("deskguard_thresh_cm")) || 35;
@@ -869,12 +844,11 @@
     document.getElementById("barNoise").style.background = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b";
 
     const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
-    const isGlareNow = Array.isArray(d.faults) ? d.faults.includes("WARN_LIGHT_GLARE") : isLightGlare(d.light_raw);
-    document.getElementById("lightTag").textContent = isGlareNow ? "强光直射!" : (darkNow ? "偏暗 · 补光" : "明亮");
-    document.getElementById("lightTag").style.color = isGlareNow ? "#f59e0b" : (darkNow ? "#06b6d4" : "#22c55e");
-    document.getElementById("valLight").textContent = `${isGlareNow ? "强光" : (darkNow ? "偏暗" : "明亮")} (${d.light_raw})`;
+    document.getElementById("lightTag").textContent = darkNow ? "偏暗 · 补光" : "明亮";
+    document.getElementById("lightTag").style.color = darkNow ? "#06b6d4" : "#22c55e";
+    document.getElementById("valLight").textContent = `${darkNow ? "偏暗" : "明亮"} (${d.light_raw})`;
     document.getElementById("descLight").textContent =
-      `强光≤${lightGlareTh} · 偏暗>${lightDarkTh} · 亮度${brightPct}%`;
+      darkNow ? "高电平/遮暗 → 台灯自动补光" : "低电平/有光 → 光照充足";
     document.getElementById("barLight").style.width = `${brightPct}%`;
     document.getElementById("barLight").style.background = darkNow ? "#f59e0b" : "#22c55e";
 
