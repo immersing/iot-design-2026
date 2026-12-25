@@ -494,9 +494,16 @@
     vib_g: 0.02, noise_p2p: 220, dist_cm: 45, light_raw: 800,
     temp_c: 24.0, hum_pct: 52.0, ax: 0.0, ay: 0.0, az: -1.0
   };
-  // 本组 GM01 模拟量(P0_4)实测极性：亮=数值小，暗=数值大（v3 实测黄金三档：强光<=120 / 正常121~600 / 偏暗>600）
-  let lightGlareTh = Number(localStorage.getItem("deskguard_light_glare_v3")) || 120;
-  let lightDarkTh  = Number(localStorage.getItem("deskguard_light_dark_v3"))  || 600;
+  // 本组 GM01 模拟量(P0_4)实测极性：亮=数值小，暗=数值大
+  // 每次打开网页始终对齐 ESP32-S3 固件默认黄金三档（强光<=120 / 正常121~600 / 偏暗>600），避免旧 localStorage 锁死
+  let lightGlareTh = 120;
+  let lightDarkTh  = 600;
+  localStorage.removeItem("deskguard_light_glare");
+  localStorage.removeItem("deskguard_light_dark");
+  localStorage.removeItem("deskguard_light_glare_v2");
+  localStorage.removeItem("deskguard_light_dark_v2");
+  localStorage.removeItem("deskguard_light_glare_v3");
+  localStorage.removeItem("deskguard_light_dark_v3");
   function isLightDark(raw) { return raw > lightDarkTh; }
   function isLightGlare(raw) { return raw <= lightGlareTh; }
   function lightBrightness(raw) {
@@ -509,10 +516,8 @@
     const cur = Math.max(100, Math.min(1500, Math.round(d.light_raw || 215)));
     lightGlareTh = Math.max(30, Math.min(Math.round(cur * 0.55), cur - 60));
     lightDarkTh  = Math.min(3000, Math.max(cur + 320, Math.round(cur * 2.5)));
-    localStorage.setItem("deskguard_light_glare_v3", String(lightGlareTh));
-    localStorage.setItem("deskguard_light_dark_v3", String(lightDarkTh));
     if (state.connected && !simMode) sendCmd(`lth ${lightGlareTh} ${lightDarkTh}`);
-    appendLog(`[CAL] GM01 正常光基线=${cur}（强光 ≤${lightGlareTh}，偏暗 >${lightDarkTh}）`);
+    appendLog(`[CAL] 本次会话 GM01 正常光基线=${cur}（强光 ≤${lightGlareTh}，偏暗 >${lightDarkTh}）`);
     updateUI();
   }
 
@@ -864,7 +869,7 @@
     document.getElementById("barNoise").style.background = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b";
 
     const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
-    const isGlareNow = isLightGlare(d.light_raw);
+    const isGlareNow = Array.isArray(d.faults) ? d.faults.includes("WARN_LIGHT_GLARE") : isLightGlare(d.light_raw);
     document.getElementById("lightTag").textContent = isGlareNow ? "强光直射!" : (darkNow ? "偏暗 · 补光" : "明亮");
     document.getElementById("lightTag").style.color = isGlareNow ? "#f59e0b" : (darkNow ? "#06b6d4" : "#22c55e");
     document.getElementById("valLight").textContent = `${isGlareNow ? "强光" : (darkNow ? "偏暗" : "明亮")} (${d.light_raw})`;
