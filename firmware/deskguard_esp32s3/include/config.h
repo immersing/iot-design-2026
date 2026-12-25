@@ -38,7 +38,7 @@ constexpr float VIB_SHOCK_TH            = 0.50f;     // 大于此值视为猛拍
 // 实测极性：本组 GM01 为“越亮数值越小（低电平），越暗数值越大（高电平）”
 constexpr bool LIGHT_INVERTED           = true;      // true=亮低暗高，false=亮高暗低
 constexpr int  LIGHT_LOW_TH             = 1200;      // 非反相时的低光阈值
-constexpr int  LIGHT_DARK_INV_TH        = 2000;      // 反相(亮低暗高)时，高于此值判定为偏暗（WARN_LIGHT）
+constexpr int  LIGHT_DARK_INV_TH        = 280;       // 反相(亮低暗高)时，高于此值判定为偏暗（默认适配明亮教室，可用 lth 命令实时标定）
 constexpr int  LIGHT_GLARE_TH           = 3850;      // 高于此值视为手电强光直射（LIGHT_GLARE，非反相）
 constexpr int  LIGHT_STUCK_LOW          = 5;         // 极值卡死下限（疑似断线/短路）
 constexpr int  LIGHT_STUCK_HIGH         = 4090;      // 极值卡死上限（疑似断线/短路）

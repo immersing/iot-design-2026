@@ -44,6 +44,8 @@ static bool g_demoMode = false;  // 默认开机实际模式：暂离保留 10 �
 // 接上有效占位传感器后可随时改成 true（或串口输入 us on / us off 切换）
 static bool g_useUltrasonic = false;
 static float g_distEmptyCm  = DIST_EMPTY_CM;  // 可通过串口 thresh <cm> 与 Web 阈值滑条实时同步
+static int   g_lightGlareTh = 50;             // 可通过串口 lth <glare> <dark> 与 Web 校光按钮同步
+static int   g_lightDarkTh  = LIGHT_DARK_INV_TH;
 
 static float g_distCm   = -1.0f;
 static float g_ax = 0.0f, g_ay = 0.0f, g_az = -1.0f;
@@ -470,16 +472,17 @@ static void sampleAllSensors(uint32_t now) {
         }
     }
 
-    // 3) GM01 光敏（已切到真实模拟量 P0_4，实测三档：强光 60~199 / 正常 520~665 / 偏暗 3400~3700）
+    // 3) GM01 光敏（模拟量 P0_4；阈值支持 lth <glare> <dark> 现场动态标定）
     g_lightRaw = analogRead(PIN_LIGHT_AO);
-    if (g_lightRaw <= 250) {
+    int glareClr = g_lightGlareTh + 35;
+    if (g_lightRaw <= g_lightGlareTh) {
         g_glareOkCnt = 0;
         g_gmErrCnt = 0;
         if (!g_gmGlare && ++g_glareCnt >= 3) {
             g_gmGlare = true;
-            Serial.printf("[WARN] WARN_LIGHT_GLARE 检测到强光直射 (%d)\n", g_lightRaw);
+            Serial.printf("[WARN] WARN_LIGHT_GLARE 检测到强光直射 (%d <= %d)\n", g_lightRaw, g_lightGlareTh);
         }
-    } else if (g_lightRaw >= 380 && g_lightRaw < LIGHT_STUCK_HIGH) {
+    } else if (g_lightRaw >= glareClr && g_lightRaw < LIGHT_STUCK_HIGH) {
         g_glareCnt = 0;
         g_gmErrCnt = 0;
         if (g_gmGlare && ++g_glareOkCnt >= RECOVER_COUNT_TH) {
@@ -554,7 +557,7 @@ static void updateFsm(uint32_t now) {
                 g_warnLight = false;
                 g_warnPosture = false;
             } else {
-                g_warnLight = LIGHT_INVERTED ? (g_lightRaw > LIGHT_DARK_INV_TH) : (g_lightRaw < LIGHT_LOW_TH);
+                g_warnLight = LIGHT_INVERTED ? (g_lightRaw > g_lightDarkTh) : (g_lightRaw < LIGHT_LOW_TH);
                 if ((g_hasZigbeeUs || g_useUltrasonic) && g_distCm >= 0.0f && g_distCm < DIST_POSTURE_CM) {
                     if (g_postureStartMs == 0) g_postureStartMs = now;
                     g_warnPosture = (now - g_postureStartMs >= POSTURE_HOLD_MS);
@@ -771,7 +774,21 @@ static void handleSerialCommand(uint32_t now) {
             Serial.println("[WARN] thresh 范围需在 8~150 cm 之间");
         }
     }
-    else Serial.println("[WARN] 可用命令: demo | real | status | selftest | scan | thresh <cm> | us on | us off");
+    else if (cmd.startsWith("lth ")) {
+        int sp = cmd.indexOf(' ', 4);
+        if (sp > 4) {
+            int gTh = cmd.substring(4, sp).toInt();
+            int dTh = cmd.substring(sp + 1).toInt();
+            if (gTh >= 5 && gTh < dTh && dTh <= 3900) {
+                g_lightGlareTh = gTh;
+                g_lightDarkTh = dTh;
+                Serial.printf("[CFG] 光敏阈值已同步: 强光<=%d | 偏暗>%d\n", g_lightGlareTh, g_lightDarkTh);
+            } else {
+                Serial.println("[WARN] lth 参数需满足 5 <= glare < dark <= 3900");
+            }
+        }
+    }
+    else Serial.println("[WARN] 可用命令: demo | real | status | selftest | scan | thresh <cm> | lth <glare> <dark> | us on | us off");
 }
 
 void setup() {
