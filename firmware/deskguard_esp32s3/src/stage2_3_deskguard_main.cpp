@@ -54,7 +54,11 @@ static float g_humPct   = 0.0f;
 static bool  g_hasAHT20 = false;
 static bool  g_hasZigbeeUs = false;      // 是否收到 CC2530 串口发来的 US:xx.xcm
 static uint32_t g_lastZbUsMs = 0;        // 最近一次收到 ZigBee 超声波帧的时间
+static uint32_t g_zbByteCnt  = 0;        // 累计收到 Serial1 字节数（排查接线用）
 static String g_zbLineBuf = "";
+static String g_zbLastLine = "";
+static uint8_t g_zbHex[16];
+static uint8_t g_zbHexIdx = 0;
 
 // 故障标志与防抖计数
 static uint8_t g_cbErrCnt = 0, g_cbOkCnt = 0;
@@ -227,9 +231,12 @@ static void readAHT20BlockingShort() {
 static void pollZigbeeUltrasonic(uint32_t now) {
     while (Serial1.available()) {
         char c = static_cast<char>(Serial1.read());
+        g_zbByteCnt++;
+        g_zbHex[g_zbHexIdx++ & 0x0F] = static_cast<uint8_t>(c);
         if (c == '\r') continue;
         if (c == '\n') {
             g_zbLineBuf.trim();
+            g_zbLastLine = g_zbLineBuf;
             if (g_zbLineBuf.startsWith("US:")) {
                 int cmIdx = g_zbLineBuf.indexOf("cm");
                 if (cmIdx > 3) {
@@ -441,6 +448,13 @@ static void printStatus(uint32_t now) {
     }
     if (g_warnLight)   Serial.print(" | WARN_LIGHT");
     if (g_warnPosture) Serial.print(" | WARN_POSTURE");
+    Serial.printf(" | zb=%lu", static_cast<unsigned long>(g_zbByteCnt));
+    if (g_zbLastLine.length() > 0) {
+        Serial.printf("(%s)", g_zbLastLine.c_str());
+    } else if (g_zbByteCnt > 0) {
+        Serial.print(" hex=");
+        for (int i = 0; i < 8; i++) Serial.printf("%02X,", g_zbHex[i]);
+    }
     Serial.println();
 }
 
@@ -475,6 +489,58 @@ static void handleBootButton() {
     }
 }
 
+// 自动侦测 GPIO18 上的 CC2530 真实波特率并打印解码样本
+static uint32_t g_zbBaud = 115200UL;
+static void scanZigbeeBaud() {
+    const uint32_t bauds[] = { 115200UL, 57600UL, 38400UL, 19200UL, 9600UL, 230400UL };
+    Serial.println("[ZB_SCAN] 测量 GPIO18 静态电平与最短跳变...");
+    pinMode(PIN_ZB_RX, INPUT);
+    uint32_t t0 = micros();
+    int last = digitalRead(PIN_ZB_RX);
+    uint32_t minW = 999999UL, maxW = 0, lastT = t0, edges = 0;
+    while ((micros() - t0) < 400000UL) {
+        int v = digitalRead(PIN_ZB_RX);
+        if (v != last) {
+            uint32_t dt = micros() - lastT;
+            if (edges > 0) {
+                if (dt < minW) minW = dt;
+                if (dt > maxW) maxW = dt;
+            }
+            lastT = micros();
+            last = v;
+            edges++;
+        }
+    }
+    Serial.printf("  idle=%d | edges=%lu | min_pulse=%luus | max_pulse=%luus\n",
+                  last, static_cast<unsigned long>(edges),
+                  static_cast<unsigned long>(minW), static_cast<unsigned long>(maxW));
+    for (uint32_t b : bauds) {
+        Serial1.end();
+        Serial1.begin(b, SERIAL_8N1, PIN_ZB_RX, PIN_ZB_TX);
+        uint32_t ts = millis();
+        String sample = "";
+        int asciiOk = 0, total = 0;
+        while ((millis() - ts) < 450UL && total < 40) {
+            if (Serial1.available()) {
+                uint8_t ch = static_cast<uint8_t>(Serial1.read());
+                total++;
+                if (ch >= 32 && ch <= 126) { asciiOk++; sample += static_cast<char>(ch); }
+                else if (ch == '\r' || ch == '\n') { asciiOk++; sample += ' '; }
+                else { sample += '.'; }
+            }
+        }
+        Serial.printf("  baud=%6lu | total=%2d | ok=%2d | '%s'\n",
+                      static_cast<unsigned long>(b), total, asciiOk, sample.c_str());
+        if (sample.indexOf("US:") >= 0) {
+            g_zbBaud = b;
+            Serial.printf("  >>> 锁定波特率: %lu <<<\n", static_cast<unsigned long>(b));
+            return;
+        }
+    }
+    Serial1.end();
+    Serial1.begin(g_zbBaud, SERIAL_8N1, PIN_ZB_RX, PIN_ZB_TX);
+}
+
 static void handleSerialCommand(uint32_t now) {
     if (!Serial.available()) return;
     String cmd = Serial.readStringUntil('\n');
@@ -489,6 +555,7 @@ static void handleSerialCommand(uint32_t now) {
     else if (cmd == "scan")     Serial.printf("[SCAN] JS01=0x%02X (%s) | AHT20=%s\n", g_jsAddr, accelInit() ? "OK" : "ERR", g_hasAHT20 ? "OK" : "NONE");
     else if (cmd == "us on")    { g_useUltrasonic = true;  Serial.println("[CFG] 已开启超声波占位检测"); }
     else if (cmd == "us off")   { g_useUltrasonic = false; Serial.println("[CFG] 已关闭超声波（模拟有物演练）"); }
+    else if (cmd == "zbscan")   { scanZigbeeBaud(); }
     else Serial.println("[WARN] 可用命令: demo | real | status | selftest | scan | us on | us off");
 }
 
@@ -505,7 +572,7 @@ void setup() {
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
     Wire.setTimeOut(I2C_TIMEOUT_MS);
-    Serial1.begin(SERIAL_BAUD_RATE, SERIAL_8N1, PIN_ZB_RX, PIN_ZB_TX);  // 接收 CC2530 超声波帧
+    Serial1.begin(115200UL, SERIAL_8N1, PIN_ZB_RX, PIN_ZB_TX);  // 接收 CC2530 超声波帧
 
     initWatchdog();
     rgbFlashWhiteTwice();

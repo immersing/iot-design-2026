@@ -42,6 +42,9 @@ RE_MAIN = re.compile(
 RE_US_NODE = re.compile(
     r"US:\s*([-\d.]+)\s*cm(?:\((\d+)us\))?"
 )
+RE_ZB_BRIDGE = re.compile(
+    r"zb=(\d+)\((US:.*)\)(?:\s|$)"
+)
 
 
 def detect_esp32_port(fallback: str = "COM9") -> str:
@@ -206,6 +209,19 @@ class SerialHub:
             self.latest_state["remain_s"] = int(m2.group(12)) if m2.group(12) is not None else None
             self.latest_state["warn_light"] = ("WARN_LIGHT" in line)
             self.latest_state["warn_posture"] = ("WARN_POSTURE" in line)
+            mzb = RE_ZB_BRIDGE.search(line)
+            if mzb:
+                zb_cnt = int(mzb.group(1))
+                zb_msg = mzb.group(2)
+                if zb_cnt > 0:
+                    self.latest_state["us_connected"] = True
+                    self.latest_state["us_port"] = "GPIO18"
+                    self.latest_state["us_source"] = "ZigBee(GPIO18)"
+                    mu = RE_US_NODE.search(zb_msg)
+                    if mu:
+                        self.latest_state["dist_cm"] = float(mu.group(1))
+                        if mu.group(2) is not None:
+                            self.latest_state["dist_us"] = int(mu.group(2))
             self.broadcast("state", self.latest_state)
             return
 

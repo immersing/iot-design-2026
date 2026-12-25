@@ -43,24 +43,28 @@ SBIT_REG(0xF6) P1INP;
 SBIT_REG(0xF7) P2INP;
 SBIT_REG(0xFD) P0DIR;
 SBIT_REG(0xFE) P1DIR;
+SBIT_REG(0xFF) P2DIR;
 
 SBIT_BIT(0x90) P1_0;
+SBIT_BIT(0x91) P1_1;
 SBIT_BIT(0x92) P1_2;
 SBIT_BIT(0x93) P1_3;
 #endif
 
-#define PIN_LED1   P1_0   /* 板载 LED1，低电平亮 */
+#define PIN_LED1   P1_0   /* 板载 LED1，低电平亮：有效距离(>2cm)指示 */
+#define PIN_LED2   P1_1   /* 板载 LED2，低电平亮：每发一帧串口翻转一次 */
 #define PIN_TRIG   P1_2   /* CS01 TRIG */
 #define PIN_ECHO   P1_3   /* CS01 ECHO */
 
 #define US_TIMEOUT_TICKS   25000U  /* 25ms ≈ 4.2m */
 
 static void init_clock_32m(void) {
-    /* 切换到 32MHz 外部晶振，TICKSPD=32MHz，CLKSPD=32MHz */
-    CLKCONCMD &= ~0x7FU;
+    /* 对齐 WeBee 官方例程 experiment3.c 的时钟切换顺序 */
+    CLKCONCMD &= ~0x40U;
     while (CLKCONSTA & 0x40U) {
-        /* 等待 32MHz 晶振稳定 */
+        /* 等待 32MHz 外部晶振稳定 */
     }
+    CLKCONCMD &= ~0x7FU;  /* 32MHz 主时钟 + TICKSPD=000 (32MHz)，确保 Timer1 精确 1us/tick */
 }
 
 static void init_timer1_1us(void) {
@@ -88,14 +92,16 @@ static void delay_ms(uint16_t ms) {
 }
 
 static void init_uart0_115200(void) {
+    /* 对齐 WeBee 官方例程 experiment3.c：确保 UART0 占用 P0_2/P0_3 最高优先级 */
     PERCFG &= ~0x01U;  /* UART0 Alt1: P0_2=RX, P0_3=TX */
-    P0SEL  |= 0x0CU;   /* P0_2, P0_3 设为外设功能 */
-    U0CSR  |= 0x80U;   /* UART 模式 */
-    U0GCR   = 11U;     /* 32MHz 下 115200 bps */
-    U0BAUD  = 216U;
-    U0UCR   = 0x02U;   /* 8N1，无流控，清除缓存 */
+    P0SEL  |=  0x0CU;  /* P0_2, P0_3 设为外设功能 */
+    P2DIR  &= ~0xC0U;  /* Port 0 外设优先级：UART0 优先 */
+    U0CSR  |=  0x80U;  /* UART 模式 */
+    U0GCR   =  11U;    /* 32MHz 下 115200 bps */
+    U0BAUD  =  216U;
+    U0UCR  |=  0x80U;  /* 清除缓存并复位 UART 控制 */
+    U0CSR  |=  0x40U;  /* 允许接收 */
     IRCON2 &= ~0x02U;  /* 清除 UTX0IF */
-    U0CSR  |= 0x40U;   /* 允许接收 */
 }
 
 static void uart0_putc(char c) {
@@ -128,45 +134,67 @@ static void uart0_put_u32(uint32_t v) {
     }
 }
 
+static uint16_t g_last_rise_us = 0U;
+static uint8_t  g_last_idle_echo = 0U;
+static uint8_t  g_last_edges = 0U;
+
 static uint16_t measure_echo_us(void) {
     uint16_t t0;
     uint16_t t_rise;
+    uint16_t best_pw = 0U;
+    uint16_t first_rise = 0U;
+    uint8_t  edges = 0U;
 
-    /* 发送 12us TRIG 高电平脉冲 */
+    /* 记录触发前 ECHO 静态电平（正常应为 0） */
+    g_last_idle_echo = PIN_ECHO ? 1U : 0U;
+
+    /* 发送 20us TRIG 高电平脉冲（兼容慢响应 HC-SR04 克隆） */
     PIN_TRIG = 0;
     delay_us(4U);
     PIN_TRIG = 1;
-    delay_us(12U);
+    delay_us(20U);
     PIN_TRIG = 0;
 
-    /* 等待 ECHO 上升沿（带超时） */
+    /* 连续监听 25ms 内的所有高电平脉冲，记录最早上升沿、边沿数与最长脉宽 */
     t0 = read_t1_us();
-    while (!PIN_ECHO) {
-        if ((uint16_t)(read_t1_us() - t0) > US_TIMEOUT_TICKS) {
-            return 0U;
+    while ((uint16_t)(read_t1_us() - t0) < US_TIMEOUT_TICKS) {
+        if (PIN_ECHO) {
+            uint16_t r_dt;
+            uint16_t pw;
+            t_rise = read_t1_us();
+            r_dt = (uint16_t)(t_rise - t0);
+            if (edges == 0U) {
+                first_rise = r_dt;
+            }
+            edges++;
+            while (PIN_ECHO) {
+                if ((uint16_t)(read_t1_us() - t0) >= US_TIMEOUT_TICKS) {
+                    break;
+                }
+            }
+            pw = (uint16_t)(read_t1_us() - t_rise);
+            if (pw > best_pw) {
+                best_pw = pw;
+            }
+            if (pw >= 50U) {
+                break;
+            }
         }
     }
-
-    /* 计时高电平持续时间（带超时） */
-    t_rise = read_t1_us();
-    while (PIN_ECHO) {
-        uint16_t pw = (uint16_t)(read_t1_us() - t_rise);
-        if (pw > US_TIMEOUT_TICKS) {
-            return 0U;
-        }
-    }
-    return (uint16_t)(read_t1_us() - t_rise);
+    g_last_rise_us = first_rise;
+    g_last_edges   = edges;
+    return best_pw;
 }
 
 static void init_gpio(void) {
-    /* P1_0(LED1), P1_2(TRIG) 输出；P1_3(ECHO) 上拉/下拉输入 */
-    P1SEL &= ~0x0DU;   /* P1_0, P1_2, P1_3 均作为普通 GPIO */
-    P1DIR |=  0x05U;   /* P1_0, P1_2 输出 */
+    /* P1_0(LED1), P1_1(LED2), P1_2(TRIG) 输出；P1_3(ECHO) 高阻输入（对齐网蜂常规例程，无内部下拉） */
+    P1SEL &= ~0x0FU;   /* P1_0..P1_3 均作为普通 GPIO */
+    P1DIR |=  0x07U;   /* P1_0, P1_1, P1_2 输出 */
     P1DIR &= ~0x08U;   /* P1_3 输入 */
-    P1INP &= ~0x08U;   /* P1_3 使用上下拉模式 */
-    P2INP |=  0x40U;   /* Port 1 选择下拉，防止 ECHO 浮空毛刺 */
+    P1INP |=  0x08U;   /* P1_3 三态高阻输入 */
     PIN_TRIG = 0;
     PIN_LED1 = 1;      /* 默认熄灭 */
+    PIN_LED2 = 1;
 }
 
 void main(void) {
@@ -188,8 +216,10 @@ void main(void) {
     while (1) {
         uint16_t pw = measure_echo_us();
         if (pw == 0U) {
-            uart0_puts("US:-1.0cm(0us)\r\n");
-            PIN_LED1 = 1;
+            uart0_puts("US:-1.0cm(0us) i=");
+            uart0_put_u32(g_last_idle_echo);
+            uart0_puts("\r\n");
+            PIN_LED1 = 0;  /* WeBee 核心板 LED1 高电平点亮：超时灭 */
         } else {
             /* dist_cm * 10 = pw * 10 / 58 (纯整数运算，无浮点开销) */
             uint32_t d10 = ((uint32_t)pw * 10U) / 58U;
@@ -201,10 +231,17 @@ void main(void) {
             uart0_put_u32(frac);
             uart0_puts("cm(");
             uart0_put_u32(pw);
-            uart0_puts("us)\r\n");
-            /* 有效距离(>2cm)短亮 LED1 */
-            PIN_LED1 = (pw >= 116U) ? 0 : 1;
+            uart0_puts("us) r=");
+            uart0_put_u32(g_last_rise_us);
+            uart0_puts(" e=");
+            uart0_put_u32(g_last_edges);
+            uart0_puts(" i=");
+            uart0_put_u32(g_last_idle_echo);
+            uart0_puts("\r\n");
+            /* 有效距离(>2cm)点亮 LED1 */
+            PIN_LED1 = (pw >= 116U) ? 1 : 0;
         }
+        PIN_LED2 = !PIN_LED2;  /* 心跳翻转：证明主循环与串口持续运行 */
         delay_ms(300U);
     }
 }
