@@ -67,9 +67,22 @@ static uint8_t g_zbHexIdx = 0;
 // 故障标志与防抖计数
 static uint8_t g_cbErrCnt = 0, g_cbOkCnt = 0;
 static uint8_t g_jsErrCnt = 0, g_jsOkCnt = 0;
+static uint8_t g_jsStuckCnt = 0, g_jsMoveCnt = 0;
+static uint8_t g_zbOkCnt = 0;
+static uint8_t g_gmErrCnt = 0, g_gmOkCnt = 0;
+static uint8_t g_zyErrCnt = 0, g_zyOkCnt = 0;
+static uint8_t g_ahtErrCnt = 0, g_ahtOkCnt = 0;
+
 static bool g_cbFault = false, g_cbBlocked = false;
-static bool g_jsFault = false;
+static bool g_zbLinkLost = false;
+static bool g_jsFault = false, g_jsStuck = false;
+static bool g_gmStuck = false;
+static bool g_zyStuck = false;
+static bool g_ahtFault = false, g_ahtRange = false;
+
+static float g_prevAx = 99.0f, g_prevAy = 99.0f, g_prevAz = 99.0f;
 static uint32_t g_cbBlockStartMs = 0;
+static uint32_t g_bootMs = 0;
 
 // 计时锚点
 static uint32_t g_lastSampleMs   = 0;
@@ -222,17 +235,51 @@ static void resetNoiseWindow() {
 }
 
 static void readAHT20BlockingShort() {
-    if (!g_hasAHT20) return;
+    if (!g_hasAHT20) {
+        initAHT20();
+        if (!g_hasAHT20) {
+            if (!g_ahtFault && ++g_ahtErrCnt >= 3) {
+                g_ahtFault = true;
+                Serial.println("[FAULT] ERR_AHT20_NACK 温湿度传感器未检测到");
+            }
+            return;
+        }
+    }
     Wire.beginTransmission(0x38);
     Wire.write(0xAC);
     Wire.write(0x33);
     Wire.write(0x00);
-    if (Wire.endTransmission() != 0) return;
+    if (Wire.endTransmission() != 0) {
+        g_ahtOkCnt = 0;
+        if (!g_ahtFault && ++g_ahtErrCnt >= 3) {
+            g_ahtFault = true;
+            g_tempC = -999.0f;
+            g_humPct = -1.0f;
+            Serial.println("[FAULT] ERR_AHT20_NACK 温湿度 I2C 通信失败");
+        }
+        return;
+    }
     delay(75);
-    if (Wire.requestFrom(0x38, 7) < 6) return;
+    if (Wire.requestFrom(0x38, 7) < 6) {
+        g_ahtOkCnt = 0;
+        if (!g_ahtFault && ++g_ahtErrCnt >= 3) {
+            g_ahtFault = true;
+            g_tempC = -999.0f;
+            g_humPct = -1.0f;
+            Serial.println("[FAULT] ERR_AHT20_NACK 温湿度读取字节不足");
+        }
+        return;
+    }
     uint8_t buf[7] = {0};
     for (int i = 0; i < 7 && Wire.available(); i++) buf[i] = Wire.read();
-    if (buf[0] & 0x80) return;
+    if (buf[0] & 0x80) {
+        g_ahtOkCnt = 0;
+        if (!g_ahtFault && ++g_ahtErrCnt >= 3) {
+            g_ahtFault = true;
+            Serial.println("[FAULT] ERR_AHT20_NACK 温湿度忙位卡死");
+        }
+        return;
+    }
 
     uint32_t rawHum = (static_cast<uint32_t>(buf[1]) << 12) |
                       (static_cast<uint32_t>(buf[2]) << 4) |
@@ -240,8 +287,28 @@ static void readAHT20BlockingShort() {
     uint32_t rawTmp = (static_cast<uint32_t>(buf[3] & 0x0F) << 16) |
                       (static_cast<uint32_t>(buf[4]) << 8) |
                       buf[5];
-    g_humPct = (rawHum * 100.0f) / 1048576.0f;
-    g_tempC  = (rawTmp * 200.0f) / 1048576.0f - 50.0f;
+    float h = (rawHum * 100.0f) / 1048576.0f;
+    float t = (rawTmp * 200.0f) / 1048576.0f - 50.0f;
+
+    if (t < -10.0f || t > 60.0f || h <= 0.1f || h > 100.0f) {
+        if (!g_ahtRange) {
+            g_ahtRange = true;
+            Serial.printf("[FAULT] ERR_AHT20_RANGE 读数超量程 T=%.1fC H=%.1f%%\n", t, h);
+        }
+        return;
+    }
+
+    g_tempC = t;
+    g_humPct = h;
+    g_ahtErrCnt = 0;
+    if (g_ahtRange) {
+        g_ahtRange = false;
+        Serial.println("[RECOVERED] AHT20 读数恢复正常量程");
+    }
+    if (g_ahtFault && ++g_ahtOkCnt >= 2) {
+        g_ahtFault = false;
+        Serial.println("[RECOVERED] AHT20 温湿度通信恢复正常");
+    }
 }
 
 // 从 Serial1 (GPIO18=RX) 非阻塞读取 CC2530 发来的 US:xx.xcm(yyyyus)
@@ -261,6 +328,27 @@ static void pollZigbeeUltrasonic(uint32_t now) {
                     g_distCm = val;
                     g_lastZbUsMs = now;
                     g_hasZigbeeUs = true;
+
+                    // 1) ZigBee 链路恢复计数
+                    if (g_zbLinkLost && ++g_zbOkCnt >= RECOVER_COUNT_TH) {
+                        g_zbLinkLost = false;
+                        Serial.println("[RECOVERED] CC2530 ZigBee(GPIO18) 链路恢复正常");
+                    }
+
+                    // 2) CS01 超声波持续超时帧 (-1.0cm) 检测与自动恢复
+                    if (val < 0.0f) {
+                        g_cbOkCnt = 0;
+                        if (!g_cbFault && ++g_cbErrCnt >= FAULT_COUNT_TH) {
+                            g_cbFault = true;
+                            Serial.println("[FAULT] ERR_CS01_TIMEOUT CC2530 上报连续无回波");
+                        }
+                    } else if (val >= 2.0f && val <= DIST_MAX_VALID_CM) {
+                        g_cbErrCnt = 0;
+                        if (g_cbFault && ++g_cbOkCnt >= RECOVER_COUNT_TH) {
+                            g_cbFault = false;
+                            Serial.println("[RECOVERED] CS01 超声波测距恢复正常");
+                        }
+                    }
                 }
             }
             g_zbLineBuf = "";
@@ -268,20 +356,24 @@ static void pollZigbeeUltrasonic(uint32_t now) {
             g_zbLineBuf += c;
         }
     }
-    if (g_hasZigbeeUs && (now - g_lastZbUsMs > 2500UL)) {
+    if (!g_useUltrasonic && (now - g_bootMs > 4000UL) && (now - g_lastZbUsMs > 2500UL)) {
         g_hasZigbeeUs = false;
+        g_zbOkCnt = 0;
+        if (!g_zbLinkLost) {
+            g_zbLinkLost = true;
+            Serial.println("[FAULT] ERR_ZB_LINK_LOST 超过 2.5s 未收到 CC2530(GPIO18) 数据");
+        }
     }
 }
 
 static void sampleAllSensors(uint32_t now) {
     // 1) CB01/CS01：优先使用 ZigBee CC2530 UART 传回的实时距离；否则按 g_useUltrasonic 本地读
     if (g_hasZigbeeUs) {
-        g_cbErrCnt = 0;
-        if (g_distCm >= 0.0f && g_distCm < DIST_BLOCKED_CM) {
+        if (g_distCm >= 2.0f && g_distCm < DIST_BLOCKED_CM) {
             if (g_cbBlockStartMs == 0) g_cbBlockStartMs = now;
             if (!g_cbBlocked && (now - g_cbBlockStartMs >= BLOCKED_HOLD_MS)) {
                 g_cbBlocked = true;
-                Serial.println("ERR_CS01_BLOCKED");
+                Serial.println("[FAULT] ERR_CS01_BLOCKED 探头近距遮挡超过 5s");
             }
         } else {
             g_cbBlockStartMs = 0;
@@ -325,13 +417,28 @@ static void sampleAllSensors(uint32_t now) {
         g_cbBlocked = false;
     }
 
-    // 2) JS01 MMA8451 三轴微动（支持拔线检测 + 自动恢复）
+    // 2) JS01 MMA8451 三轴微动（拔线检测 + 数据冻结检测 + 自动恢复）
     float vib = 0.0f;
     if (readAccelMMA8451(vib)) {
         g_jsErrCnt = 0;
         if (g_jsFault && ++g_jsOkCnt >= RECOVER_COUNT_TH) {
             g_jsFault = false;
             Serial.println("[RECOVERED] JS01 恢复正常");
+        }
+        float diff = fabsf(g_ax - g_prevAx) + fabsf(g_ay - g_prevAy) + fabsf(g_az - g_prevAz);
+        g_prevAx = g_ax; g_prevAy = g_ay; g_prevAz = g_az;
+        if (diff < 0.0005f) {
+            g_jsMoveCnt = 0;
+            if (!g_jsStuck && ++g_jsStuckCnt >= 50) {
+                g_jsStuck = true;
+                Serial.println("[FAULT] ERR_JS01_STUCK 三轴读数连续 5s 冻结无变化");
+            }
+        } else {
+            g_jsStuckCnt = 0;
+            if (g_jsStuck && ++g_jsMoveCnt >= RECOVER_COUNT_TH) {
+                g_jsStuck = false;
+                Serial.println("[RECOVERED] JS01 三轴数据恢复波动");
+            }
         }
         if (vib > VIB_SHOCK_TH) {
             Serial.println("[WARN] SHOCK_FILTERED");
@@ -343,20 +450,34 @@ static void sampleAllSensors(uint32_t now) {
         }
     } else {
         g_jsOkCnt = 0;
+        accelInit();  // 断线插回时自动重新探测并唤醒 MMA8451
         if (!g_jsFault && ++g_jsErrCnt >= FAULT_COUNT_TH) {
             g_jsFault = true;
-            Serial.println("ERR_JS01_NACK");
+            Serial.println("[FAULT] ERR_JS01_NACK 三轴加速度 I2C 断线");
         }
     }
 
-    // 3) GM01 光敏（当前模块为开关量/高电平亮，低于阈值视为偏暗）
+    // 3) GM01 光敏（反相亮低暗高，连续 1s 极值 <=5 或 >=4090 视为断线/短路卡死）
     g_lightRaw = analogRead(PIN_LIGHT_AO);
+    if (g_lightRaw <= LIGHT_STUCK_LOW || g_lightRaw >= LIGHT_STUCK_HIGH) {
+        g_gmOkCnt = 0;
+        if (!g_gmStuck && ++g_gmErrCnt >= 10) {
+            g_gmStuck = true;
+            Serial.printf("[FAULT] ERR_GM01_STUCK 光敏读数极值卡死 (%d)\n", g_lightRaw);
+        }
+    } else if (g_lightRaw >= 10 && g_lightRaw <= 4080) {
+        g_gmErrCnt = 0;
+        if (g_gmStuck && ++g_gmOkCnt >= RECOVER_COUNT_TH) {
+            g_gmStuck = false;
+            Serial.println("[RECOVERED] GM01 光敏读数恢复正常");
+        }
+    }
 
     // 4) ZY01 噪音全周期累积峰峰值 + 均值（消除 97% 盲窗）
     sampleNoiseWindow();
 
-    // 5) AHT20 每 2 秒更新一次温湿度
-    if (g_hasAHT20 && (now - g_lastAhtMs >= 2000UL)) {
+    // 5) AHT20 每 2 秒更新一次温湿度（含断线重探测与超量程过滤）
+    if (now - g_lastAhtMs >= 2000UL) {
         g_lastAhtMs = now;
         readAHT20BlockingShort();
     }
@@ -364,7 +485,7 @@ static void sampleAllSensors(uint32_t now) {
 
 // ---------- 第 3 层：有限状态机 FSM ----------
 static void updateFsm(uint32_t now) {
-    bool anyFault = (g_cbFault || g_cbBlocked || g_jsFault);
+    bool anyFault = (g_cbFault || g_cbBlocked || g_zbLinkLost || g_jsFault || g_jsStuck);
     if (anyFault) {
         g_state = STATE_FAULT_DEGRADED;
         g_warnLight = false;
@@ -375,7 +496,8 @@ static void updateFsm(uint32_t now) {
     if (g_state == STATE_FAULT_DEGRADED) {
         g_state = STATE_AWAY_TIMER;
         g_awayStartMs = now;
-        Serial.println("RECOVERED");
+        rgbFlashWhiteTwice();
+        Serial.println("[RECOVERED] 系统核心故障全部解除，恢复正常运行");
     }
 
     bool hasObject = (g_hasZigbeeUs || g_useUltrasonic) ? (g_distCm >= 2.0f && g_distCm <= g_distEmptyCm) : true;
@@ -463,9 +585,45 @@ static void printStatus(uint32_t now) {
         uint32_t remainSec = (elapsed < t2Ms) ? ((t2Ms - elapsed) / 1000UL) : 0;
         Serial.printf(" | remain=%lus", static_cast<unsigned long>(remainSec));
     }
-    if (g_warnLight)   Serial.print(" | WARN_LIGHT");
+    if (g_warnLight && !g_gmStuck) Serial.print(" | WARN_LIGHT");
     if (g_warnPosture) Serial.print(" | WARN_POSTURE");
+
+    // ZY01 断线/饱和检测（必须在 resetNoiseWindow() 前评估本报告周期统计值）
+    if (g_nWinCnt > 0) {
+        if (g_noiseP2P == 0 || g_noiseAvg >= 4080) {
+            g_zyOkCnt = 0;
+            if (!g_zyStuck && ++g_zyErrCnt >= 3) {
+                g_zyStuck = true;
+                Serial.printf("[FAULT] ERR_ZY01_STUCK 噪音无底噪或饱和 (p2p=%d avg=%d)\n", g_noiseP2P, g_noiseAvg);
+            }
+        } else if (g_noiseP2P >= 10 && g_noiseAvg < 4000) {
+            g_zyErrCnt = 0;
+            if (g_zyStuck && ++g_zyOkCnt >= 2) {
+                g_zyStuck = false;
+                Serial.println("[RECOVERED] ZY01 噪音传感器恢复正常");
+            }
+        }
+    }
+
     Serial.printf(" | nstat=%d-%d/%d", g_noiseMin, g_noiseMax, g_noiseAvg);
+    Serial.print(" | faults=");
+    bool firstF = true;
+    auto addF = [&](const char* code) {
+        if (!firstF) Serial.print(',');
+        Serial.print(code);
+        firstF = false;
+    };
+    if (g_zbLinkLost) addF("ERR_ZB_LINK_LOST");
+    if (g_cbFault)    addF("ERR_CS01_TIMEOUT");
+    if (g_cbBlocked)  addF("ERR_CS01_BLOCKED");
+    if (g_jsFault)    addF("ERR_JS01_NACK");
+    if (g_jsStuck)    addF("ERR_JS01_STUCK");
+    if (g_gmStuck)    addF("ERR_GM01_STUCK");
+    if (g_zyStuck)    addF("ERR_ZY01_STUCK");
+    if (g_ahtFault)   addF("ERR_AHT20_NACK");
+    if (g_ahtRange)   addF("ERR_AHT20_RANGE");
+    if (firstF) Serial.print("NONE");
+
     Serial.printf(" | zb=%lu", static_cast<unsigned long>(g_zbByteCnt));
     resetNoiseWindow();
     if (g_zbLastLine.length() > 0) {
@@ -610,6 +768,8 @@ void setup() {
     Serial.println("\n=== DeskGuard 主状态机闭环启动 (ESP32-S3) ===");
     Serial.printf("开机自检: JS01(0x%02X)=%s | AHT20=%s\n",
                   g_jsAddr, jsOk ? "OK" : "NOT_FOUND", g_hasAHT20 ? "OK" : "NONE");
+    g_bootMs       = millis();
+    g_lastZbUsMs   = millis();
     g_lastMotionMs = millis();
     g_awayStartMs  = millis();
     g_state = jsOk ? STATE_STUDYING : STATE_AWAY_TIMER;

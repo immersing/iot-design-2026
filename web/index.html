@@ -211,6 +211,49 @@
     .sim-item label { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; }
     .sim-item input[type="range"] { width: 100%; accent-color: var(--accent); }
 
+    /* Fault diagnostics banner & per-card highlight */
+    .metric.fault {
+      border-color: #ef4444;
+      background: rgba(127, 29, 29, 0.28);
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.22);
+    }
+    .metric.warn {
+      border-color: #f59e0b;
+      background: rgba(120, 53, 15, 0.24);
+    }
+    .fault-banner {
+      display: none;
+      margin-bottom: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1.5px solid #a855f7;
+      background: linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(239, 68, 68, 0.16));
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .fault-banner.warn-only {
+      border-color: #f59e0b;
+      background: rgba(120, 53, 15, 0.28);
+    }
+    .fault-banner-title { font-weight: 800; color: #f5d0fe; margin-bottom: 4px; font-size: 13px; }
+    .fault-banner.warn-only .fault-banner-title { color: #fde68a; }
+    .fault-item { color: #f8fafc; }
+    .fault-log-box {
+      background: #090f1d;
+      border: 1px solid #1e2d4a;
+      border-radius: 8px;
+      padding: 6px 10px;
+      height: 82px;
+      overflow-y: auto;
+      font-family: Consolas, 'Microsoft YaHei', monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      margin-bottom: 10px;
+    }
+    .f-ev-err { color: #fca5a5; }
+    .f-ev-ok  { color: #86efac; }
+    .f-ev-warn { color: #fde68a; }
+
     /* Terminal */
     .term {
       background: #060a14;
@@ -296,6 +339,12 @@
         <span class="card-sub" id="modeBadge">模式：DEMO</span>
       </div>
 
+      <!-- Auto-hiding Fault Diagnostics Banner (appears only when a fault/warning is active) -->
+      <div class="fault-banner" id="faultBanner">
+        <div class="fault-banner-title" id="faultBannerTitle">🚨 检测到异常</div>
+        <div id="faultBannerList"></div>
+      </div>
+
       <!-- High-contrast Desk Presence Detection Banner -->
       <div class="desk-banner unknown" id="deskBanner">
         <div class="desk-banner-left">
@@ -315,35 +364,35 @@
       </div>
 
       <div class="metrics-grid">
-        <div class="metric">
+        <div class="metric" id="cardVib">
           <div class="metric-label"><span>JS01 三轴微动 (MMA8451)</span><span id="jsStatusTag">--</span></div>
           <div class="metric-val" id="valVib">0.000 g</div>
           <div class="metric-desc" id="descVib">静止底噪约 0.01g，阈值 &ge; 0.08g</div>
           <div class="bar-track"><div class="bar-fill" id="barVib"></div></div>
         </div>
 
-        <div class="metric">
+        <div class="metric" id="cardNoise">
           <div class="metric-label"><span>ZY01 噪音峰峰值</span><span id="noiseTag">GPIO7</span></div>
           <div class="metric-val" id="valNoise">0</div>
           <div class="metric-desc" id="descNoise">安静 ~210，说话/拍手飙升</div>
           <div class="bar-track"><div class="bar-fill" id="barNoise" style="background:var(--amber);"></div></div>
         </div>
 
-        <div class="metric">
+        <div class="metric" id="cardLight">
           <div class="metric-label"><span>GM01 桌面光照</span><span id="lightTag">GPIO6</span></div>
           <div class="metric-val" id="valLight">--</div>
           <div class="metric-desc" id="descLight">开关量/光照检测护眼状态</div>
           <div class="bar-track"><div class="bar-fill" id="barLight" style="background:var(--cyan);"></div></div>
         </div>
 
-        <div class="metric">
+        <div class="metric" id="cardEnv">
           <div class="metric-label"><span>AHT20 微环境温湿度</span><span id="envTag">0x38</span></div>
           <div class="metric-val" id="valEnv">-- &deg;C</div>
           <div class="metric-desc" id="descEnv">湿度：-- %RH</div>
           <div class="bar-track"><div class="bar-fill" id="barEnv" style="background:var(--green);"></div></div>
         </div>
 
-        <div class="metric">
+        <div class="metric" id="cardDist">
           <div class="metric-label"><span>CS01 超声波测距</span><span id="distTag">实时</span></div>
           <div class="metric-val" id="valDist">-1.0 cm</div>
           <div class="metric-desc" id="descDist">脉宽: 0 us（默认轮询 GPIO4/5）</div>
@@ -399,6 +448,14 @@
         <span class="card-title" style="font-size:13px;">USB 串口实时日志</span>
         <button style="padding:3px 8px;font-size:11px;" onclick="document.getElementById('termBox').innerHTML=''">清空</button>
       </div>
+      <div class="card-head" style="margin-bottom:4px;">
+        <span class="card-title" style="font-size:13px;">异常与自动恢复时间线</span>
+        <button style="padding:2px 8px;font-size:11px;" onclick="clearFaultLog()">清空记录</button>
+      </div>
+      <div class="fault-log-box" id="faultLogBox">
+        <div style="color:#64748b;">暂无异常事件 · 全传感器正常监控中</div>
+      </div>
+
       <div class="term" id="termBox"></div>
       <div class="term-input">
         <input id="cmdInput" placeholder="输入串口命令（如 scan / demo / real / status），按回车发送..." onkeydown="if(event.key==='Enter')sendInputCmd()" />
@@ -532,6 +589,99 @@
     peaks.humMax = -99; peaks.humMin = 999;
     updateUI();
   }
+  const FAULT_META = {
+    ERR_ZB_LINK_LOST:  { sev: "fault", card: "cardDist",  msg: "CC2530 通信中断 · 请检查 TX→GPIO18 与 GND（可自动恢复）" },
+    ERR_CS01_TIMEOUT:  { sev: "fault", card: "cardDist",  msg: "CS01 超声波连续无回波 · 请检查 P3-5/P3-6 与供电（可自动恢复）" },
+    ERR_CS01_BLOCKED:  { sev: "fault", card: "cardDist",  msg: "CS01 探头近距贴死遮挡(>5s) · 移开遮挡 >10cm 自动解除" },
+    ERR_JS01_NACK:     { sev: "fault", card: "cardVib",   msg: "JS01 三轴加速度 I2C 断线 · 插回后自动重新唤醒恢复" },
+    ERR_JS01_STUCK:    { sev: "fault", card: "cardVib",   msg: "JS01 三轴读数连续 5s 冻结 · 请检查接触或重插" },
+    ERR_GM01_STUCK:    { sev: "warn",  card: "cardLight", msg: "GM01 光敏极值卡死(≤5/≥4090) · 疑似断线/短路，已停用暗光误提醒" },
+    ERR_ZY01_STUCK:    { sev: "warn",  card: "cardNoise", msg: "ZY01 噪音无底噪或饱和 · 疑似断线，已屏蔽静音误弹" },
+    ERR_AHT20_NACK:    { sev: "warn",  card: "cardEnv",   msg: "AHT20 温湿度 I2C 离线 · 每 2s 自动重探测，插回即恢复" },
+    ERR_AHT20_RANGE:   { sev: "warn",  card: "cardEnv",   msg: "AHT20 读数超物理量程 · 已丢弃畸变帧等待恢复" },
+    ERR_USB_STALE:     { sev: "fault", card: null,        msg: "ESP32-S3 主控 USB 串口超过 3s 无新数据 · 请检查数据线" },
+  };
+  let prevFaultSet = new Set();
+  const faultStartTs = {};
+
+  function addFaultEvent(txt, cls) {
+    const box = document.getElementById("faultLogBox");
+    if (!box) return;
+    if (box.children.length === 1 && box.children[0].textContent.includes("暂无异常事件")) {
+      box.innerHTML = "";
+    }
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}:${String(now.getSeconds()).padStart(2,"0")}`;
+    const div = document.createElement("div");
+    div.className = cls;
+    div.textContent = `[${ts}] ${txt}`;
+    box.appendChild(div);
+    while (box.children.length > 50) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function clearFaultLog() {
+    const box = document.getElementById("faultLogBox");
+    if (box) box.innerHTML = '<div style="color:#64748b;">暂无异常事件 · 全传感器正常监控中</div>';
+  }
+
+  function updateFaultUI(d) {
+    const active = Array.isArray(d.faults) ? [...d.faults] : [];
+    const staleUsb = !simMode && state.connected && ((Date.now() / 1000) - (state.ts || 0) > 3.2);
+    if (staleUsb && !active.includes("ERR_USB_STALE")) active.push("ERR_USB_STALE");
+
+    const curSet = new Set(active);
+    // Log edge transitions only (no spam)
+    for (const code of curSet) {
+      if (!prevFaultSet.has(code)) {
+        faultStartTs[code] = Date.now();
+        const meta = FAULT_META[code] || { sev: "warn", msg: code };
+        addFaultEvent(`⚠ 触发 ${code}：${meta.msg}`, meta.sev === "fault" ? "f-ev-err" : "f-ev-warn");
+      }
+    }
+    for (const code of prevFaultSet) {
+      if (!curSet.has(code)) {
+        const dur = faultStartTs[code] ? ((Date.now() - faultStartTs[code]) / 1000).toFixed(1) : "?";
+        delete faultStartTs[code];
+        addFaultEvent(`✅ 恢复 ${code}（持续 ${dur}s）`, "f-ev-ok");
+      }
+    }
+    prevFaultSet = curSet;
+
+    // Reset per-card highlights
+    ["cardVib","cardNoise","cardLight","cardEnv","cardDist"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove("fault", "warn");
+    });
+
+    const banner = document.getElementById("faultBanner");
+    const titleEl = document.getElementById("faultBannerTitle");
+    const listEl = document.getElementById("faultBannerList");
+    if (!active.length) {
+      banner.style.display = "none";
+      return;
+    }
+
+    let hasHardFault = false;
+    const rows = [];
+    for (const code of active) {
+      const meta = FAULT_META[code] || { sev: "warn", card: null, msg: "未知异常" };
+      if (meta.sev === "fault") hasHardFault = true;
+      if (meta.card) {
+        const el = document.getElementById(meta.card);
+        if (el) el.classList.add(meta.sev === "fault" ? "fault" : "warn");
+      }
+      const icon = meta.sev === "fault" ? "❌" : "⚠️";
+      rows.push(`<div class="fault-item">${icon} <strong>${code}</strong>：${meta.msg}</div>`);
+    }
+    banner.style.display = "block";
+    banner.classList.toggle("warn-only", !hasHardFault);
+    titleEl.textContent = hasHardFault
+      ? `🚨 系统检测到 ${active.length} 项异常（核心故障已进入 FAULT_DEGRADED 降级保护）`
+      : `⚠️ 系统检测到 ${active.length} 项辅助告警（主状态机继续正常运行）`;
+    listEl.innerHTML = rows.join("");
+  }
+
   function updatePeaks(d) {
     if (!state.connected && !simMode) return;
     if (d.vib_g >= 0) {
@@ -654,6 +804,7 @@
     }
 
     updatePeaks(d);
+    updateFaultUI(d);
     document.getElementById("jsStatusTag").textContent = d.js_online ? "ONLINE" : "OFFLINE";
     document.getElementById("jsStatusTag").style.color = d.js_online ? "#22c55e" : "#ef4444";
     document.getElementById("valVib").textContent = `${d.vib_g.toFixed(3)} g`;

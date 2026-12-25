@@ -45,6 +45,8 @@ RE_US_NODE = re.compile(
 RE_ZB_BRIDGE = re.compile(
     r"zb=(\d+)\((US:.*)\)(?:\s|$)"
 )
+RE_FAULTS = re.compile(r"faults=([A-Z0-9_,]+)")
+RE_NSTAT = re.compile(r"nstat=(\d+)-(\d+)/(\d+)")
 
 
 def detect_esp32_port(fallback: str = "COM9") -> str:
@@ -103,9 +105,12 @@ class SerialHub:
             "warn_light": False,
             "warn_posture": False,
             "remain_s": None,
+            "faults": [],
             "last_line": "",
             "ts": time.time(),
         }
+        self._last_zb_cnt = -1
+        self._last_zb_change_ts = 0.0
         self._stop = False
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
@@ -203,20 +208,36 @@ class SerialHub:
             if m2.group(8) is not None:
                 self.latest_state["noise_p2p"] = int(m2.group(8))
             if m2.group(9) is not None:
-                self.latest_state["temp_c"] = float(m2.group(9))
-                self.latest_state["hum_pct"] = float(m2.group(10))
+                tv = float(m2.group(9))
+                hv = float(m2.group(10))
+                self.latest_state["temp_c"] = tv if tv > -100.0 else None
+                self.latest_state["hum_pct"] = hv if hv >= 0.0 else None
             self.latest_state["mode"] = m2.group(11)
             self.latest_state["remain_s"] = int(m2.group(12)) if m2.group(12) is not None else None
             self.latest_state["warn_light"] = ("WARN_LIGHT" in line)
             self.latest_state["warn_posture"] = ("WARN_POSTURE" in line)
+            mns = RE_NSTAT.search(line)
+            if mns:
+                self.latest_state["noise_avg"] = int(mns.group(3))
+            mf = RE_FAULTS.search(line)
+            if mf:
+                fstr = mf.group(1)
+                self.latest_state["faults"] = [] if fstr == "NONE" else [x for x in fstr.split(",") if x]
+            else:
+                self.latest_state["faults"] = []
             mzb = RE_ZB_BRIDGE.search(line)
             if mzb:
                 zb_cnt = int(mzb.group(1))
                 zb_msg = mzb.group(2)
-                if zb_cnt > 0:
-                    self.latest_state["us_connected"] = True
-                    self.latest_state["us_port"] = "GPIO18"
-                    self.latest_state["us_source"] = "ZigBee(GPIO18)"
+                now_ts = time.time()
+                if zb_cnt != self._last_zb_cnt:
+                    self._last_zb_cnt = zb_cnt
+                    self._last_zb_change_ts = now_ts
+                is_live = (zb_cnt > 0) and ((now_ts - self._last_zb_change_ts) <= 2.6)
+                self.latest_state["us_connected"] = is_live
+                self.latest_state["us_port"] = "GPIO18" if is_live else ""
+                self.latest_state["us_source"] = "ZigBee(GPIO18)" if is_live else "ZigBee(离线)"
+                if is_live:
                     mu = RE_US_NODE.search(zb_msg)
                     if mu:
                         self.latest_state["dist_cm"] = float(mu.group(1))
