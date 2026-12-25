@@ -496,8 +496,9 @@
 
   const vibHistory = new Array(90).fill(0);
   const noiseHistory = new Array(90).fill(0);
+  let lastLoudMs = 0;  // 拍手/喧哗峰值保持 1.4s，便于肉眼看清静音气泡
 
-  function noise_high(d) { return d.noise_p2p > 600; }
+  function noise_high(d) { return d.noise_p2p > 1200; }
   function effectiveData() {
     const d = simMode ? { ...state, ...simData, js_online: true } : { ...state };
     if (forcedState) {
@@ -1025,14 +1026,46 @@
     drawBox(termX, termY, 94, 36, 30, 18, "#1e293b", "#0f172a", "#020617", vis.color);
     const [lx, ly] = iso(termX + 18, termY + 15, 113);
 
-    // Noise ripple rings around terminal
-    if (d.noise_p2p > 250) {
-      const rippleR = 16 + ((tMs * 0.08) % Math.min(85, d.noise_p2p * 0.08));
-      ctx.beginPath();
-      ctx.ellipse(lx, ly + 4, rippleR, rippleR * 0.55, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(245, 158, 11, 0.45)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
+    // Acoustic ripple rings around terminal (Scheme C: zero extra desk objects!)
+    // Quiet (<450): completely clean; Talk (450~1200): soft yellow waves; Loud (>1200): fast red multi-waves + bubble
+    const nVal = d.noise_p2p || 0;
+    if (nVal > 1200) lastLoudMs = tMs;
+    const isLoudBurst = nVal > 1200 || (lastLoudMs > 0 && tMs - lastLoudMs < 1400);
+    if (isLoudBurst || nVal >= 450) {
+      const waveCnt = isLoudBurst ? 3 : 2;
+      const maxR = isLoudBurst ? 118 : 74;
+      const speed = isLoudBurst ? 0.0014 : 0.00075;
+      ctx.save();
+      for (let i = 0; i < waveCnt; i++) {
+        const phase = (tMs * speed + i / waveCnt) % 1;
+        const r = 18 + phase * maxR;
+        const alpha = (isLoudBurst ? 0.72 : 0.42) * (1 - phase);
+        ctx.beginPath();
+        ctx.ellipse(lx, ly + 4, r, r * 0.56, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = isLoudBurst
+          ? `rgba(239, 68, 68, ${alpha.toFixed(3)})`
+          : `rgba(245, 158, 11, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = isLoudBurst ? 2.6 : 1.8;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Pop-up quiet bubble ONLY when loud (hidden completely when quiet!)
+    if (isLoudBurst) {
+      ctx.save();
+      const bTxt = `🔇 偏吵 · 请保持安静 (${nVal})`;
+      ctx.font = "bold 13px 'Microsoft YaHei', sans-serif";
+      const bw = ctx.measureText(bTxt).width + 26;
+      const bx = W * 0.54 - bw / 2, by = 14;
+      ctx.fillStyle = "rgba(127, 29, 29, 0.90)";
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.roundRect(bx, by, bw, 30, 15); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#fecaca";
+      ctx.textAlign = "center";
+      ctx.fillText(bTxt, bx + bw / 2, by + 20);
+      ctx.restore();
     }
 
     // WS2812 Glow
@@ -1233,6 +1266,19 @@
     const W = c.width, H = c.height;
     ctx.clearRect(0, 0, W, H);
 
+    // Dashed noise threshold reference line (1200 / 4095)
+    const thY = H - 8 - Math.min(1, 1200 / 4095) * (H - 16);
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, thY); ctx.lineTo(W, thY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = "10.5px Consolas, 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = "rgba(252, 165, 165, 0.85)";
+    ctx.fillText("偏吵阈值 1200", 8, thY - 4);
+    ctx.restore();
+
     const drawLine = (arr, maxVal, color) => {
       ctx.beginPath();
       arr.forEach((v, i) => {
@@ -1245,7 +1291,8 @@
       ctx.stroke();
     };
     drawLine(vibHistory, 0.35, "#22c55e");
-    drawLine(noiseHistory, 4095, "#f59e0b");
+    const lastNoise = noiseHistory[noiseHistory.length - 1] || 0;
+    drawLine(noiseHistory, 4095, lastNoise > 1200 ? "#ef4444" : "#f59e0b");
   }
 
   function tick(tMs) {
