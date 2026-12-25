@@ -38,7 +38,7 @@ static const char* stateName(SystemState st) {
 
 // ---------- 运行时状态 ----------
 static SystemState g_state = STATE_AWAY_TIMER;
-static bool g_demoMode = true;
+static bool g_demoMode = false;  // 默认开机实际模式：暂离保留 10 分钟（可用 BOOT 或串口 demo 切 20s 演示）
 
 // 若当前尚未接入超声波/反射式红外，设为 false 时不报 CB01 断线并默认视为“桌面有物”演练状态机
 // 接上有效占位传感器后可随时改成 true（或串口输入 us on / us off 切换）

@@ -282,7 +282,7 @@
         <button onclick="sendCmd('ustest 11 12')">📡 测超声波 11/12</button>
         <button onclick="sendCmd('ustest 4 5')">📡 测超声波 4/5</button>
         <button onclick="sendCmd('demo')">⏱ 演示 20s</button>
-        <button onclick="sendCmd('real')">🕒 实际 15m</button>
+        <button onclick="sendCmd('real')">🕒 实际 10m</button>
         <button onclick="sendCmd('status')">📊 查询</button>
         <button onclick="sendCmd('selftest')">🩺 自检</button>
         <button onclick="resetPeaks()">♻️ 重置峰值</button>
@@ -551,7 +551,16 @@
     if (d.fsm_state === "FAULT_DEGRADED") return { label: "FAULT_DEGRADED · 传感器异常", color: "#a855f7", rgbTxt: "紫灯 4Hz 快闪" };
     if (d.fsm_state === "OCCUPY_ALERT")   return { label: "OCCUPY_ALERT · 疑似长期占座", color: "#ef4444", rgbTxt: "红灯 4Hz 快闪" };
     if (d.fsm_state === "AWAY_TIMER") {
-      const rem = (d.remain_s !== null && d.remain_s !== undefined) ? `（剩 ${d.remain_s}s）` : "";
+      let rem = "";
+      if (d.remain_s !== null && d.remain_s !== undefined) {
+        if (d.remain_s >= 60) {
+          const mm = Math.floor(d.remain_s / 60);
+          const ss = String(d.remain_s % 60).padStart(2, "0");
+          rem = `（剩 ${mm}分${ss}秒）`;
+        } else {
+          rem = `（剩 ${d.remain_s}s）`;
+        }
+      }
       return { label: `AWAY_TIMER · 暂离保留倒计时${rem}`, color: "#f59e0b", rgbTxt: "黄灯 1Hz 慢闪" };
     }
     if (d.fsm_state === "STUDYING") {

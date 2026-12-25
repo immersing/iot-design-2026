@@ -45,8 +45,8 @@ constexpr int  LIGHT_STUCK_HIGH         = 4090;      // 极值卡死上限（疑
 
 // ---------- 状态机时间与故障防抖计数 ----------
 constexpr uint32_t T1_STILL_TO_AWAY_MS  = 5000UL;    // 有物但持续静止多久进暂离（演示易观察）
-constexpr uint32_t T2_DEMO_MS           = 20000UL;   // 演示模式暂离超时：20 秒
-constexpr uint32_t T2_REAL_MS           = 900000UL;  // 实际模式暂离超时：15 分钟
+constexpr uint32_t T2_DEMO_MS           = 20000UL;   // 演示模式暂离超时：20 秒（快速录像/答辩切换）
+constexpr uint32_t T2_REAL_MS           = 600000UL;  // 实际模式暂离超时：10 分钟（600 秒）
 constexpr uint32_t EMPTY_CONFIRM_MS     = 3000UL;    // 离座空桌持续确认 3s，防瞬时晃动误清
 constexpr uint32_t POSTURE_HOLD_MS      = 5000UL;    // 趴桌过近持续 5s 才提示 WARN_POSTURE
 constexpr uint8_t  FAULT_COUNT_TH       = 5;         // 连续 K=5 次异常才切入故障态
