@@ -595,10 +595,12 @@
     ERR_CS01_BLOCKED:  { sev: "fault", card: "cardDist",  msg: "CS01 探头近距贴死遮挡(>5s) · 移开遮挡 >10cm 自动解除" },
     ERR_JS01_NACK:     { sev: "fault", card: "cardVib",   msg: "JS01 三轴加速度 I2C 断线 · 插回后自动重新唤醒恢复" },
     ERR_JS01_STUCK:    { sev: "fault", card: "cardVib",   msg: "JS01 三轴读数连续 5s 冻结 · 请检查接触或重插" },
-    ERR_GM01_STUCK:    { sev: "warn",  card: "cardLight", msg: "GM01 光敏极值卡死(≤5/≥4090) · 疑似断线/短路，已停用暗光误提醒" },
+    ERR_GM01_STUCK:    { sev: "warn",  card: "cardLight", msg: "GM01 光敏高位卡死(≥4090) · 疑似断线/上拉异常，已停用暗光误提醒" },
+    WARN_LIGHT_GLARE:  { sev: "warn",  card: "cardLight", msg: "检测到强光直射(≤250) · 建议移开强光源保护眼睛" },
     ERR_ZY01_STUCK:    { sev: "warn",  card: "cardNoise", msg: "ZY01 噪音无底噪或饱和 · 疑似断线，已屏蔽静音误弹" },
     ERR_AHT20_NACK:    { sev: "warn",  card: "cardEnv",   msg: "AHT20 温湿度 I2C 离线 · 每 2s 自动重探测，插回即恢复" },
     ERR_AHT20_RANGE:   { sev: "warn",  card: "cardEnv",   msg: "AHT20 读数超物理量程 · 已丢弃畸变帧等待恢复" },
+    WARN_ENV_BREATH:   { sev: "warn",  card: "cardEnv",   msg: "检测到哈气升温/增湿(T≥28°C 或 H≥75%) · 桌面微环境已触发水雾/热气提示" },
     ERR_USB_STALE:     { sev: "fault", card: null,        msg: "ESP32-S3 主控 USB 串口超过 3s 无新数据 · 请检查数据线" },
   };
   let prevFaultSet = new Set();
@@ -823,9 +825,10 @@
     document.getElementById("barNoise").style.background = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b";
 
     const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
-    document.getElementById("lightTag").textContent = darkNow ? "偏暗 · 补光" : "明亮";
-    document.getElementById("lightTag").style.color = darkNow ? "#06b6d4" : "#22c55e";
-    document.getElementById("valLight").textContent = `${darkNow ? "偏暗" : "明亮"} (${d.light_raw})`;
+    const isGlareNow = d.light_raw <= 250;
+    document.getElementById("lightTag").textContent = isGlareNow ? "强光直射!" : (darkNow ? "偏暗 · 补光" : "明亮");
+    document.getElementById("lightTag").style.color = isGlareNow ? "#f59e0b" : (darkNow ? "#06b6d4" : "#22c55e");
+    document.getElementById("valLight").textContent = `${isGlareNow ? "强光" : (darkNow ? "偏暗" : "明亮")} (${d.light_raw})`;
     document.getElementById("descLight").textContent =
       peaks.lightMin < 99999
         ? `${darkNow ? "高电平/遮暗" : "低电平/有光"} · 亮度${brightPct}% · 范围 ${peaks.lightMin}~${peaks.lightMax}`
