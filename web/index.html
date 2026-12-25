@@ -499,7 +499,10 @@
   let lightDarkTh  = Number(localStorage.getItem("deskguard_light_dark"))  || 280;
   function isLightDark(raw) { return raw > lightDarkTh; }
   function isLightGlare(raw) { return raw <= lightGlareTh; }
-  function lightBrightness(raw) { return Math.max(0, Math.min(1, (4095 - raw) / 4095)); }
+  function lightBrightness(raw) {
+    const r = Math.max(0, Math.min(4095, raw || 0));
+    return Math.max(0, Math.min(1, 1 - Math.log10(1 + r) / Math.log10(4096)));
+  }
 
   function calibrateLightBase() {
     const d = effectiveData();

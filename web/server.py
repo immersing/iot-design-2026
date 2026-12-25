@@ -214,8 +214,8 @@ class SerialHub:
                 self.latest_state["hum_pct"] = hv if hv >= 0.0 else None
             self.latest_state["mode"] = m2.group(11)
             self.latest_state["remain_s"] = int(m2.group(12)) if m2.group(12) is not None else None
-            self.latest_state["warn_light"] = ("WARN_LIGHT" in line)
-            self.latest_state["warn_posture"] = ("WARN_POSTURE" in line)
+            self.latest_state["warn_light"] = bool(re.search(r"\bWARN_LIGHT\b", line))
+            self.latest_state["warn_posture"] = bool(re.search(r"\bWARN_POSTURE\b", line))
             mns = RE_NSTAT.search(line)
             if mns:
                 self.latest_state["noise_avg"] = int(mns.group(3))

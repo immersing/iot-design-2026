@@ -472,8 +472,13 @@ static void sampleAllSensors(uint32_t now) {
         }
     }
 
-    // 3) GM01 光敏（模拟量 P0_4；阈值支持 lth <glare> <dark> 现场动态标定）
-    g_lightRaw = analogRead(PIN_LIGHT_AO);
+    // 3) GM01 光敏（模拟量 P0_4；4 次均值消除 ADC 毛刺；阈值支持 lth <glare> <dark> 动态标定）
+    {
+        uint32_t lsum = 0;
+        for (int k = 0; k < 4; k++) lsum += static_cast<uint32_t>(analogRead(PIN_LIGHT_AO));
+        int lraw = static_cast<int>(lsum / 4);
+        g_lightRaw = (g_lightRaw * 3 + lraw + 2) / 4;
+    }
     int glareClr = g_lightGlareTh + 35;
     if (g_lightRaw <= g_lightGlareTh) {
         g_glareOkCnt = 0;
