@@ -98,16 +98,16 @@
       border: 1px solid #1e2d4a;
     }
     .hud-overlay {
-      position: absolute; top: 12px; left: 12px;
-      display: flex; flex-direction: column; gap: 6px;
+      position: absolute; top: 10px; left: 10px;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
       pointer-events: none;
     }
     .state-badge {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 6px 12px; border-radius: 8px;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 8px;
       background: rgba(15, 23, 42, 0.85);
       border: 1px solid var(--border);
-      font-size: 13px; font-weight: 700;
+      font-size: 12px; font-weight: 700;
       backdrop-filter: blur(4px);
     }
     .cube-overlay {
@@ -747,8 +747,8 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // Isometric projection helper (center at cx, cy)
-    const cx = W * 0.48, cy = H * 0.56;
+    // Isometric projection helper (center shifted slightly right/down to keep top-left HUD completely clear)
+    const cx = W * 0.54, cy = H * 0.59;
     const shake = Math.min(6, d.vib_g * 14) * Math.sin(tMs * 0.05);
     const iso = (x, y, z = 0) => [
       cx + (x - y) * 0.866 + (z > 10 ? shake * 0.4 : 0),
@@ -856,11 +856,20 @@
       ctx.fillStyle = coneGrad;
       ctx.fill();
 
-      // Crisp floating label above book
+      // Crisp floating label above book (with subtle dark pill so it never clashes with terminal/lamp)
+      ctx.save();
+      const lblTxt = `📦 有物品 · ${d.dist_cm.toFixed(1)} cm`;
       ctx.font = "bold 12px 'Microsoft YaHei', sans-serif";
+      const lw = ctx.measureText(lblTxt).width + 14;
+      const lxPos = bzx + 14, lyPos = bzy - 42;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.65)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(lxPos - lw / 2, lyPos - 14, lw, 20, 6); ctx.fill(); ctx.stroke();
       ctx.fillStyle = "#fde68a";
       ctx.textAlign = "center";
-      ctx.fillText(`📦 有物品 · ${d.dist_cm.toFixed(1)} cm`, bzx, bzy - 32);
+      ctx.fillText(lblTxt, lxPos, lyPos);
+      ctx.restore();
       ctx.restore();
     } else if (isEmptyDesk) {
       // Dashed clean "empty desk" detection area
@@ -1008,7 +1017,7 @@
     ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
     ctx.fillStyle = lampOn ? "#fde047" : "#64748b";
     ctx.textAlign = "center";
-    ctx.fillText(lampOn ? "台灯 · 补光中" : "台灯 · 待机", lampHead[0] + 6, lampHead[1] - 18);
+    ctx.fillText(lampOn ? "台灯 · 补光中" : "台灯 · 待机", lampHead[0] + 6, lampHead[1] - 24);
     ctx.textAlign = "left";
 
     // ---- 5. DeskGuard Terminal & WS2812 Glow Ring (positioned LEFT of the book, clear of thermo-hygrometer) ----
@@ -1039,12 +1048,19 @@
     ctx.fillStyle = vis.color;
     ctx.fill();
 
-    // Terminal micro-label
+    // Terminal micro-label (compact pill placed clearly left-below terminal, zero book overlap)
     ctx.save();
+    const tTxt = "板载灯 · 座椅状态";
     ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
+    const tw = ctx.measureText(tTxt).width + 12;
+    const txPos = lx - 48, tyPos = ly + 38;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+    ctx.strokeStyle = vis.color;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(txPos - tw / 2, tyPos - 12, tw, 18, 5); ctx.fill(); ctx.stroke();
     ctx.fillStyle = vis.color;
     ctx.textAlign = "center";
-    ctx.fillText("板载灯 · 座椅状态", lx - 12, ly + 36);
+    ctx.fillText(tTxt, txPos, tyPos + 1);
     ctx.restore();
 
     // Detection beam from desk edge toward seat
@@ -1114,8 +1130,8 @@
 
     // Floating crisp real-time OLED readout card attached to the desk stand
     const cardW = 148, cardH = 68;
-    const cardX = Math.min(W - cardW - 14, thAnchorX + 26);
-    const cardY = Math.max(88, thAnchorY - 62);
+    const cardX = Math.min(W - cardW - 14, thAnchorX + 20);
+    const cardY = Math.max(82, thAnchorY - 68);
     ctx.save();
     // Leader line from stand to card
     ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
