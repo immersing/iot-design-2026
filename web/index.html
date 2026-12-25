@@ -372,9 +372,12 @@
         </div>
 
         <div class="metric" id="cardNoise">
-          <div class="metric-label"><span>ZY01 噪音峰峰值</span><span id="noiseTag">GPIO7</span></div>
+          <div class="metric-label">
+            <span>ZY01 噪音峰峰值</span>
+            <span><span id="noiseTag">GPIO7</span> <button style="padding:1px 6px;font-size:10px;border-radius:5px;margin-left:4px;" onclick="calibrateNoiseBase()" title="以当前环境噪音作为安静基线自动设置阈值">校零</button></span>
+          </div>
           <div class="metric-val" id="valNoise">0</div>
-          <div class="metric-desc" id="descNoise">安静 ~210，说话/拍手飙升</div>
+          <div class="metric-desc" id="descNoise">安静 ~660，拍手/说话飙升</div>
           <div class="bar-track"><div class="bar-fill" id="barNoise" style="background:var(--amber);"></div></div>
         </div>
 
@@ -554,9 +557,23 @@
   const vibHistory = new Array(90).fill(0);
   const noiseHistory = new Array(90).fill(0);
   let lastLoudMs = 0;  // 拍手/喧哗峰值保持 1.4s，便于肉眼看清静音气泡
-  const NOISE_TALK_TH = 400;   // 安静基线约 315~344，超过 400 起黄波
-  const NOISE_LOUD_TH = 550;   // 超过 550 触发红浪 + 请保持安静气泡
-  const NOISE_SCALE_MAX = 1500; // 收紧量程（原 4095），放大曲线与进度条动态视觉
+  let noiseBaseP2P = Number(localStorage.getItem("deskguard_noise_base")) || 660;
+  let NOISE_TALK_TH = Math.round(noiseBaseP2P * 1.18);   // 当前基线约 660 -> 779 起黄波
+  let NOISE_LOUD_TH = Math.round(noiseBaseP2P * 1.44);   // 当前基线约 660 -> 950 红浪+静音气泡
+  let NOISE_SCALE_MAX = Math.max(1500, Math.round(noiseBaseP2P * 3.0));
+
+  function calibrateNoiseBase() {
+    const d = effectiveData();
+    const b = Math.max(120, Math.min(2000, Math.round(d.noise_p2p || 660)));
+    noiseBaseP2P = b;
+    NOISE_TALK_TH = Math.round(b * 1.18);
+    NOISE_LOUD_TH = Math.round(b * 1.44);
+    NOISE_SCALE_MAX = Math.max(1500, Math.round(b * 3.0));
+    localStorage.setItem("deskguard_noise_base", String(b));
+    lastLoudMs = 0;
+    appendLog(`[CAL] ZY01 安静基线已校准为 ${b}（黄波 ≥${NOISE_TALK_TH}，红浪 >${NOISE_LOUD_TH}，满量程 ${NOISE_SCALE_MAX}）`);
+    updateUI();
+  }
 
   function noise_high(d) { return d.noise_p2p > NOISE_LOUD_TH; }
   function effectiveData() {
@@ -819,8 +836,8 @@
     document.getElementById("valNoise").textContent = `${d.noise_p2p}`;
     document.getElementById("descNoise").textContent =
       peaks.noiseMax > 0
-        ? `基线~330 · 阈值>${NOISE_LOUD_TH} · 范围 ${peaks.noiseMin}~${peaks.noiseMax}`
-        : `安静约 330，>${NOISE_TALK_TH} 黄波，>${NOISE_LOUD_TH} 红浪告警`;
+        ? `基线~${noiseBaseP2P} · 阈值>${NOISE_LOUD_TH} · avg ${d.noise_avg || 0}`
+        : `基线~${noiseBaseP2P}，≥${NOISE_TALK_TH} 黄波，>${NOISE_LOUD_TH} 红浪`;
     document.getElementById("barNoise").style.width = `${Math.min(100, (d.noise_p2p / NOISE_SCALE_MAX) * 100)}%`;
     document.getElementById("barNoise").style.background = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b";
 
