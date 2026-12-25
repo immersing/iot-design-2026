@@ -440,7 +440,8 @@
   let lastDeskState = "UNKNOWN";
   const DESK_HYST_CM = 3;
 
-  function setDeskThreshold(val) {
+  let threshSyncTimer = null;
+  function setDeskThreshold(val, syncBoard = true) {
     const v = Math.max(8, Math.min(120, Math.round(Number(val) || 35)));
     deskThresholdCm = v;
     localStorage.setItem("deskguard_thresh_cm", String(v));
@@ -450,6 +451,10 @@
     if (lbl) lbl.textContent = String(v);
     const mark = document.getElementById("barDistThresh");
     if (mark) mark.style.left = `${Math.min(99, Math.max(1, (v / 100) * 100))}%`;
+    if (syncBoard && state.connected && !simMode) {
+      clearTimeout(threshSyncTimer);
+      threshSyncTimer = setTimeout(() => sendCmd(`thresh ${v}`), 150);
+    }
     updateUI();
   }
 
@@ -814,9 +819,9 @@
     const desk = getDeskPresence(d);
     const hasRealObject = desk.state === "PRESENT";
     const isEmptyDesk = desk.state === "EMPTY";
-    const beamFrom = iso(48, -46, 106);
-    const beamToBook = iso(-10, -4, 98);
-    const beamToFar = iso(-72, 16, 96);
+    const beamFrom = iso(-64, 4, 105);
+    const beamToBook = iso(-44, 1, 98);
+    const beamToFar = iso(36, 4, 96);
 
     if (hasRealObject) {
       // Glowing target zone ring on tabletop beneath book
@@ -1006,10 +1011,10 @@
     ctx.fillText(lampOn ? "台灯 · 补光中" : "台灯 · 待机", lampHead[0] + 6, lampHead[1] - 18);
     ctx.textAlign = "left";
 
-    // ---- 5. DeskGuard Terminal & WS2812 Glow Ring ----
-    const termX = 48, termY = -62;
-    drawBox(termX, termY, 94, 38, 32, 18, "#1e293b", "#0f172a", "#020617", vis.color);
-    const [lx, ly] = iso(termX + 19, termY + 16, 113);
+    // ---- 5. DeskGuard Terminal & WS2812 Glow Ring (positioned LEFT of the book, clear of thermo-hygrometer) ----
+    const termX = -100, termY = -12;
+    drawBox(termX, termY, 94, 36, 30, 18, "#1e293b", "#0f172a", "#020617", vis.color);
+    const [lx, ly] = iso(termX + 18, termY + 15, 113);
 
     // Noise ripple rings around terminal
     if (d.noise_p2p > 250) {
@@ -1033,6 +1038,14 @@
     ctx.arc(lx, ly, 7, 0, Math.PI * 2);
     ctx.fillStyle = vis.color;
     ctx.fill();
+
+    // Terminal micro-label
+    ctx.save();
+    ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = vis.color;
+    ctx.textAlign = "center";
+    ctx.fillText("板载灯 · 座椅状态", lx - 12, ly + 36);
+    ctx.restore();
 
     // Detection beam from desk edge toward seat
     if (d.dist_cm >= 0 && d.dist_cm <= 100) {

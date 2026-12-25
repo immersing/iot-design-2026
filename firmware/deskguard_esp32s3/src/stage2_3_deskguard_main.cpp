@@ -43,6 +43,7 @@ static bool g_demoMode = false;  // 默认开机实际模式：暂离保留 10 �
 // 若当前尚未接入超声波/反射式红外，设为 false 时不报 CB01 断线并默认视为“桌面有物”演练状态机
 // 接上有效占位传感器后可随时改成 true（或串口输入 us on / us off 切换）
 static bool g_useUltrasonic = false;
+static float g_distEmptyCm  = DIST_EMPTY_CM;  // 可通过串口 thresh <cm> 与 Web 阈值滑条实时同步
 
 static float g_distCm   = -1.0f;
 static float g_ax = 0.0f, g_ay = 0.0f, g_az = -1.0f;
@@ -361,7 +362,7 @@ static void updateFsm(uint32_t now) {
         Serial.println("RECOVERED");
     }
 
-    bool hasObject = (g_hasZigbeeUs || g_useUltrasonic) ? (g_distCm >= 0.0f && g_distCm <= DIST_EMPTY_CM) : true;
+    bool hasObject = (g_hasZigbeeUs || g_useUltrasonic) ? (g_distCm >= 2.0f && g_distCm <= g_distEmptyCm) : true;
     bool recentAct = ((now - g_lastMotionMs) < T1_STILL_TO_AWAY_MS);
     uint32_t t2Ms  = g_demoMode ? T2_DEMO_MS : T2_REAL_MS;
 
@@ -556,7 +557,16 @@ static void handleSerialCommand(uint32_t now) {
     else if (cmd == "us on")    { g_useUltrasonic = true;  Serial.println("[CFG] 已开启超声波占位检测"); }
     else if (cmd == "us off")   { g_useUltrasonic = false; Serial.println("[CFG] 已关闭超声波（模拟有物演练）"); }
     else if (cmd == "zbscan")   { scanZigbeeBaud(); }
-    else Serial.println("[WARN] 可用命令: demo | real | status | selftest | scan | us on | us off");
+    else if (cmd.startsWith("thresh ")) {
+        float tv = cmd.substring(7).toFloat();
+        if (tv >= 8.0f && tv <= 150.0f) {
+            g_distEmptyCm = tv;
+            Serial.printf("[CFG] 有物/空桌判定阈值已更新: <= %.1fcm\n", g_distEmptyCm);
+        } else {
+            Serial.println("[WARN] thresh 范围需在 8~150 cm 之间");
+        }
+    }
+    else Serial.println("[WARN] 可用命令: demo | real | status | selftest | scan | thresh <cm> | us on | us off");
 }
 
 void setup() {

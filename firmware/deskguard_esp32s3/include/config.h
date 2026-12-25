@@ -20,7 +20,7 @@ constexpr uint32_t WDT_TIMEOUT_SEC      = 5UL;       // 硬件看门狗超时 5 
 
 // ---------- CB01 超声波距离阈值（单位：cm） ----------
 // TODO: 周三/周四按实际桌面到座椅距离实测标定
-constexpr float DIST_EMPTY_CM           = 80.0f;     // 大于此值视为“座位前方无物（空闲）”
+constexpr float DIST_EMPTY_CM           = 35.0f;     // 大于此值视为“座位前方无物（空闲）”（与 Web 阈值滑条一致，可用 thresh 指令实时修改）
 constexpr float DIST_POSTURE_CM         = 30.0f;     // 15~30cm 持续视为“趴桌/坐姿过近”
 constexpr float DIST_BLOCKED_CM         = 5.0f;      // 持续小于此值视为“探头被遮挡”
 constexpr float DIST_UNBLOCK_CM         = 10.0f;     // 撤除遮挡恢复门限（滞回防抖）
