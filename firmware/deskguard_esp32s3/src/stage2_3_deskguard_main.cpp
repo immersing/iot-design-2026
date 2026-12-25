@@ -44,7 +44,7 @@ static bool g_demoMode = false;  // 默认开机实际模式：暂离保留 10 �
 // 接上有效占位传感器后可随时改成 true（或串口输入 us on / us off 切换）
 static bool g_useUltrasonic = false;
 static float g_distEmptyCm  = DIST_EMPTY_CM;  // 可通过串口 thresh <cm> 与 Web 阈值滑条实时同步
-static int   g_lightGlareTh = 60;             // 可通过串口 lth <glare> <dark> 与 Web 校光按钮同步
+static int   g_lightGlareTh = 120;            // 可通过串口 lth <glare> <dark> 与 Web 校光按钮同步
 static int   g_lightDarkTh  = LIGHT_DARK_INV_TH;
 static uint32_t g_lWinSum = 0, g_lWinCnt = 0;
 

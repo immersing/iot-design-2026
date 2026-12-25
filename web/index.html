@@ -494,9 +494,9 @@
     vib_g: 0.02, noise_p2p: 220, dist_cm: 45, light_raw: 800,
     temp_c: 24.0, hum_pct: 52.0, ax: 0.0, ay: 0.0, az: -1.0
   };
-  // 本组 GM01 模拟量(P0_4)实测极性：亮=数值小，暗=数值大（v2 宽安全带：强光<=60 / 正常61~1400 / 偏暗>1400）
-  let lightGlareTh = Number(localStorage.getItem("deskguard_light_glare_v2")) || 60;
-  let lightDarkTh  = Number(localStorage.getItem("deskguard_light_dark_v2"))  || 1400;
+  // 本组 GM01 模拟量(P0_4)实测极性：亮=数值小，暗=数值大（v3 实测黄金三档：强光<=120 / 正常121~600 / 偏暗>600）
+  let lightGlareTh = Number(localStorage.getItem("deskguard_light_glare_v3")) || 120;
+  let lightDarkTh  = Number(localStorage.getItem("deskguard_light_dark_v3"))  || 600;
   function isLightDark(raw) { return raw > lightDarkTh; }
   function isLightGlare(raw) { return raw <= lightGlareTh; }
   function lightBrightness(raw) {
@@ -506,11 +506,11 @@
 
   function calibrateLightBase() {
     const d = effectiveData();
-    const cur = Math.max(60, Math.min(1500, Math.round(d.light_raw || 350)));
-    lightGlareTh = Math.max(20, Math.min(Math.round(cur * 0.30), cur - 60));
-    lightDarkTh  = Math.min(3200, Math.max(cur + 450, Math.round(cur * 2.4)));
-    localStorage.setItem("deskguard_light_glare_v2", String(lightGlareTh));
-    localStorage.setItem("deskguard_light_dark_v2", String(lightDarkTh));
+    const cur = Math.max(100, Math.min(1500, Math.round(d.light_raw || 215)));
+    lightGlareTh = Math.max(30, Math.min(Math.round(cur * 0.55), cur - 60));
+    lightDarkTh  = Math.min(3000, Math.max(cur + 320, Math.round(cur * 2.5)));
+    localStorage.setItem("deskguard_light_glare_v3", String(lightGlareTh));
+    localStorage.setItem("deskguard_light_dark_v3", String(lightDarkTh));
     if (state.connected && !simMode) sendCmd(`lth ${lightGlareTh} ${lightDarkTh}`);
     appendLog(`[CAL] GM01 正常光基线=${cur}（强光 ≤${lightGlareTh}，偏暗 >${lightDarkTh}）`);
     updateUI();
