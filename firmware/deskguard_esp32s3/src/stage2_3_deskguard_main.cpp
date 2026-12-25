@@ -44,8 +44,9 @@ static bool g_demoMode = false;  // 默认开机实际模式：暂离保留 10 �
 // 接上有效占位传感器后可随时改成 true（或串口输入 us on / us off 切换）
 static bool g_useUltrasonic = false;
 static float g_distEmptyCm  = DIST_EMPTY_CM;  // 可通过串口 thresh <cm> 与 Web 阈值滑条实时同步
-static int   g_lightGlareTh = 50;             // 可通过串口 lth <glare> <dark> 与 Web 校光按钮同步
+static int   g_lightGlareTh = 60;             // 可通过串口 lth <glare> <dark> 与 Web 校光按钮同步
 static int   g_lightDarkTh  = LIGHT_DARK_INV_TH;
+static uint32_t g_lWinSum = 0, g_lWinCnt = 0;
 
 static float g_distCm   = -1.0f;
 static float g_ax = 0.0f, g_ay = 0.0f, g_az = -1.0f;
@@ -472,25 +473,24 @@ static void sampleAllSensors(uint32_t now) {
         }
     }
 
-    // 3) GM01 光敏（模拟量 P0_4；4 次均值消除 ADC 毛刺；阈值支持 lth <glare> <dark> 动态标定）
-    {
-        uint32_t lsum = 0;
-        for (int k = 0; k < 4; k++) lsum += static_cast<uint32_t>(analogRead(PIN_LIGHT_AO));
-        int lraw = static_cast<int>(lsum / 4);
-        g_lightRaw = (g_lightRaw * 3 + lraw + 2) / 4;
+    // 3) GM01 光敏（使用 loop() 全 100ms 周期均值，彻底抵消教室灯 50Hz/100Hz 频闪；6 次=0.6s 防抖）
+    if (g_lWinCnt > 0) {
+        g_lightRaw = static_cast<int>(g_lWinSum / g_lWinCnt);
+        g_lWinSum = 0;
+        g_lWinCnt = 0;
     }
-    int glareClr = g_lightGlareTh + 35;
+    int glareClr = g_lightGlareTh + 45;
     if (g_lightRaw <= g_lightGlareTh) {
         g_glareOkCnt = 0;
         g_gmErrCnt = 0;
-        if (!g_gmGlare && ++g_glareCnt >= 3) {
+        if (!g_gmGlare && ++g_glareCnt >= 6) {
             g_gmGlare = true;
             Serial.printf("[WARN] WARN_LIGHT_GLARE 检测到强光直射 (%d <= %d)\n", g_lightRaw, g_lightGlareTh);
         }
     } else if (g_lightRaw >= glareClr && g_lightRaw < LIGHT_STUCK_HIGH) {
         g_glareCnt = 0;
         g_gmErrCnt = 0;
-        if (g_gmGlare && ++g_glareOkCnt >= RECOVER_COUNT_TH) {
+        if (g_gmGlare && ++g_glareOkCnt >= 4) {
             g_gmGlare = false;
             Serial.println("[RECOVERED] GM01 强光直射解除");
         }
@@ -834,13 +834,15 @@ void loop() {
     handleSerialCommand(now);
     pollZigbeeUltrasonic(now);
 
-    // 连续高速采样 ZY01（零盲窗捕捉每一次拍手/噪音峰值）
+    // 连续高速采样 ZY01（零盲窗抓峰）与 GM01（全 100ms 积分消除 50Hz/100Hz 灯光频闪）
     {
         int nv = analogRead(PIN_NOISE_AO);
         if (nv < g_nWinMin) g_nWinMin = nv;
         if (nv > g_nWinMax) g_nWinMax = nv;
         g_nWinSum += static_cast<uint32_t>(nv);
         g_nWinCnt++;
+        g_lWinSum += static_cast<uint32_t>(analogRead(PIN_LIGHT_AO));
+        g_lWinCnt++;
     }
 
     if (now - g_lastSampleMs >= SAMPLE_INTERVAL_MS) {
