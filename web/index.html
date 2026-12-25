@@ -1036,6 +1036,117 @@
       ctx.stroke();
       ctx.setLineDash([]);
     }
+
+    // ---- 6. 2.5D Tabletop Thermo-Hygrometer (AHT20 Real-time Temp & Humidity Widget) ----
+    const thX = 52, thY = -4;
+    // Physical mini digital stand sitting on the right-front corner of the desk
+    drawBox(thX, thY, 94, 34, 22, 6, "#475569", "#334155", "#1e293b", "#64748b");
+    drawBox(thX + 4, thY + 4, 100, 26, 6, 20, "#1e293b", "#0f172a", "#020617", "#38bdf8");
+    const [thAnchorX, thAnchorY] = iso(thX + 17, thY + 7, 120);
+
+    const hasEnv = d.temp_c !== null && d.temp_c !== undefined && d.temp_c > -40;
+    const tVal = hasEnv ? d.temp_c : null;
+    const hVal = (d.hum_pct !== null && d.hum_pct !== undefined && d.hum_pct >= 0) ? d.hum_pct : null;
+
+    // Temperature color scale & comfort label
+    let tempColor = "#22c55e";
+    if (tVal !== null) {
+      if (tVal < 18) tempColor = "#38bdf8";
+      else if (tVal < 26) tempColor = "#22c55e";
+      else if (tVal < 29) tempColor = "#f59e0b";
+      else tempColor = "#ef4444";
+    }
+    let humColor = "#38bdf8";
+    if (hVal !== null) {
+      if (hVal < 35) humColor = "#f59e0b";
+      else if (hVal <= 65) humColor = "#22d3ee";
+      else humColor = "#60a5fa";
+    }
+    let comfortTxt = "等待数据";
+    let comfortColor = "#94a3b8";
+    if (tVal !== null && hVal !== null) {
+      if (tVal >= 29) { comfortTxt = "偏热"; comfortColor = "#ef4444"; }
+      else if (tVal < 18) { comfortTxt = "偏冷"; comfortColor = "#38bdf8"; }
+      else if (hVal > 75) { comfortTxt = "偏潮"; comfortColor = "#60a5fa"; }
+      else if (hVal < 35) { comfortTxt = "偏干"; comfortColor = "#f59e0b"; }
+      else if (tVal >= 26) { comfortTxt = "微暖"; comfortColor = "#fbbf24"; }
+      else { comfortTxt = "舒适"; comfortColor = "#4ade80"; }
+    }
+
+    // Gentle mist/heat particles when breathing on AHT20 (humid >75% or warm >=28C)
+    if ((hVal !== null && hVal > 75) || (tVal !== null && tVal >= 28)) {
+      ctx.save();
+      for (let i = 0; i < 4; i++) {
+        const phase = ((tMs * 0.0011) + i * 0.25) % 1;
+        const px = thAnchorX - 10 + i * 7 + Math.sin(tMs * 0.003 + i * 2) * 3;
+        const py = thAnchorY - 4 - phase * 28;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2 + phase * 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = (tVal !== null && tVal >= 28)
+          ? `rgba(251, 146, 60, ${0.42 * (1 - phase)})`
+          : `rgba(125, 211, 252, ${0.42 * (1 - phase)})`;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Floating crisp real-time OLED readout card attached to the desk stand
+    const cardW = 148, cardH = 68;
+    const cardX = Math.min(W - cardW - 14, thAnchorX + 26);
+    const cardY = Math.max(88, thAnchorY - 62);
+    ctx.save();
+    // Leader line from stand to card
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(thAnchorX, thAnchorY - 2);
+    ctx.lineTo(cardX, cardY + cardH * 0.55);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(thAnchorX, thAnchorY - 2, 3, 0, Math.PI * 2);
+    ctx.fillStyle = "#38bdf8";
+    ctx.fill();
+
+    // Card background
+    ctx.fillStyle = "rgba(10, 18, 34, 0.88)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(cardX, cardY, cardW, cardH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Header + comfort pill
+    ctx.font = "bold 10.5px 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = "#94a3b8";
+    ctx.textAlign = "left";
+    ctx.fillText("桌面温湿度 · AHT20", cardX + 9, cardY + 15);
+    ctx.fillStyle = comfortColor;
+    ctx.textAlign = "right";
+    ctx.fillText(`● ${comfortTxt}`, cardX + cardW - 9, cardY + 15);
+
+    // Temperature row + gauge bar
+    ctx.textAlign = "left";
+    ctx.font = "bold 14px 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = tempColor;
+    ctx.fillText(tVal !== null ? `${tVal.toFixed(1)}°C` : "--°C", cardX + 9, cardY + 36);
+    const barX = cardX + 70, barW = 68, barH = 6;
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    ctx.beginPath(); ctx.roundRect(barX, cardY + 28, barW, barH, 3); ctx.fill();
+    const tPct = tVal !== null ? Math.max(0.05, Math.min(1, (tVal - 10) / 30)) : 0;
+    ctx.fillStyle = tempColor;
+    ctx.beginPath(); ctx.roundRect(barX, cardY + 28, barW * tPct, barH, 3); ctx.fill();
+
+    // Humidity row + gauge bar
+    ctx.font = "bold 14px 'Microsoft YaHei', sans-serif";
+    ctx.fillStyle = humColor;
+    ctx.fillText(hVal !== null ? `${hVal.toFixed(1)}%` : "--%", cardX + 9, cardY + 57);
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    ctx.beginPath(); ctx.roundRect(barX, cardY + 49, barW, barH, 3); ctx.fill();
+    const hPct = hVal !== null ? Math.max(0.05, Math.min(1, hVal / 100)) : 0;
+    ctx.fillStyle = humColor;
+    ctx.beginPath(); ctx.roundRect(barX, cardY + 49, barW * hPct, barH, 3); ctx.fill();
+    ctx.restore();
   }
 
   // ==================== 3D Attitude Cube (from JS01 ax, ay, az) ====================
