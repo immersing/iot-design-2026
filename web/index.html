@@ -617,7 +617,8 @@
     ERR_ZY01_STUCK:    { sev: "warn",  card: "cardNoise", msg: "ZY01 噪音无底噪或饱和 · 疑似断线，已屏蔽静音误弹" },
     ERR_AHT20_NACK:    { sev: "warn",  card: "cardEnv",   msg: "AHT20 温湿度 I2C 离线 · 每 2s 自动重探测，插回即恢复" },
     ERR_AHT20_RANGE:   { sev: "warn",  card: "cardEnv",   msg: "AHT20 读数超物理量程 · 已丢弃畸变帧等待恢复" },
-    WARN_ENV_BREATH:   { sev: "warn",  card: "cardEnv",   msg: "检测到哈气升温/增湿(T≥28°C 或 H≥75%) · 桌面微环境已触发水雾/热气提示" },
+    WARN_ENV_BREATH:   { sev: "warn",  card: "cardEnv",   msg: "检测到哈气升温/增湿(T≥26°C 或 H≥66%) · 桌面微环境已触发水雾/热气提示" },
+    WARN_SHOCK_FILTERED:{ sev: "warn", card: "cardVib",   msg: "检测到拍桌冲击尖峰(>0.50g) · 已过滤不误判为正常学习微动" },
     ERR_USB_STALE:     { sev: "fault", card: null,        msg: "ESP32-S3 主控 USB 串口超过 3s 无新数据 · 请检查数据线" },
   };
   let prevFaultSet = new Set();
@@ -842,10 +843,9 @@
     document.getElementById("barNoise").style.background = d.noise_p2p > NOISE_LOUD_TH ? "#ef4444" : "#f59e0b";
 
     const brightPct = Math.round(lightBrightness(d.light_raw) * 100);
-    const isGlareNow = d.light_raw <= 250;
-    document.getElementById("lightTag").textContent = isGlareNow ? "强光直射!" : (darkNow ? "偏暗 · 补光" : "明亮");
-    document.getElementById("lightTag").style.color = isGlareNow ? "#f59e0b" : (darkNow ? "#06b6d4" : "#22c55e");
-    document.getElementById("valLight").textContent = `${isGlareNow ? "强光" : (darkNow ? "偏暗" : "明亮")} (${d.light_raw})`;
+    document.getElementById("lightTag").textContent = darkNow ? "偏暗 · 补光" : "明亮";
+    document.getElementById("lightTag").style.color = darkNow ? "#06b6d4" : "#22c55e";
+    document.getElementById("valLight").textContent = `${darkNow ? "偏暗" : "明亮"} (${d.light_raw})`;
     document.getElementById("descLight").textContent =
       peaks.lightMin < 99999
         ? `${darkNow ? "高电平/遮暗" : "低电平/有光"} · 亮度${brightPct}% · 范围 ${peaks.lightMin}~${peaks.lightMax}`
@@ -1313,14 +1313,14 @@
     if (tVal !== null && hVal !== null) {
       if (tVal >= 29) { comfortTxt = "偏热"; comfortColor = "#ef4444"; }
       else if (tVal < 18) { comfortTxt = "偏冷"; comfortColor = "#38bdf8"; }
-      else if (hVal > 75) { comfortTxt = "偏潮"; comfortColor = "#60a5fa"; }
+      else if (tVal >= 26) { comfortTxt = "偏暖"; comfortColor = "#fbbf24"; }
+      else if (hVal >= 66) { comfortTxt = "偏潮"; comfortColor = "#60a5fa"; }
       else if (hVal < 35) { comfortTxt = "偏干"; comfortColor = "#f59e0b"; }
-      else if (tVal >= 26) { comfortTxt = "微暖"; comfortColor = "#fbbf24"; }
       else { comfortTxt = "舒适"; comfortColor = "#4ade80"; }
     }
 
-    // Gentle mist/heat particles when breathing on AHT20 (humid >75% or warm >=28C)
-    if ((hVal !== null && hVal > 75) || (tVal !== null && tVal >= 28)) {
+    // Gentle mist/heat particles when breathing on AHT20 (humid >=66% or warm >=26C)
+    if ((hVal !== null && hVal >= 66) || (tVal !== null && tVal >= 26)) {
       ctx.save();
       for (let i = 0; i < 4; i++) {
         const phase = ((tMs * 0.0011) + i * 0.25) % 1;

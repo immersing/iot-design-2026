@@ -233,7 +233,7 @@ class SerialHub:
                 if zb_cnt != self._last_zb_cnt:
                     self._last_zb_cnt = zb_cnt
                     self._last_zb_change_ts = now_ts
-                is_live = (zb_cnt > 0) and ((now_ts - self._last_zb_change_ts) <= 2.6)
+                is_live = (zb_cnt > 0) and ((now_ts - self._last_zb_change_ts) <= 3.5)
                 self.latest_state["us_connected"] = is_live
                 self.latest_state["us_port"] = "GPIO18" if is_live else ""
                 self.latest_state["us_source"] = "ZigBee(GPIO18)" if is_live else "ZigBee(离线)"

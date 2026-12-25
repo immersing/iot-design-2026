@@ -32,7 +32,7 @@ constexpr uint32_t BLOCKED_HOLD_MS      = 5000UL;    // 持续遮挡 5s 判定�
 // 静态平放时合加速度约 1g，vib ≈ 0；写字翻书产生小幅波动；猛拍桌子产生大尖峰
 // TODO: 周三/周四用 stage1_sensor_tests 实测静止底噪、翻书与拍桌峰值后修改
 constexpr float VIB_ACT_TH              = 0.08f;     // 大于此值算一次有效微动
-constexpr float VIB_SHOCK_TH            = 1.20f;     // 大于此值视为猛拍桌子冲击尖峰（过滤）
+constexpr float VIB_SHOCK_TH            = 0.50f;     // 大于此值视为猛拍桌子冲击尖峰（依据 12-25 实测拍桌 0.691g 标定）
 
 // ---------- GM01 光敏传感器 ADC 阈值（12 位 0~4095） ----------
 // 实测极性：本组 GM01 为“越亮数值越小（低电平），越暗数值越大（高电平）”

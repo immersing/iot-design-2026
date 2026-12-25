@@ -79,6 +79,7 @@ static bool g_zbLinkLost = false;
 static bool g_jsFault = false, g_jsStuck = false;
 static bool g_gmStuck = false, g_gmGlare = false;
 static bool g_zyStuck = false;
+static uint32_t g_shockHoldUntilMs = 0;
 static bool g_ahtFault = false, g_ahtRange = false, g_envBreath = false;
 
 static float g_prevAx = 99.0f, g_prevAy = 99.0f, g_prevAz = 99.0f;
@@ -311,11 +312,11 @@ static void readAHT20BlockingShort() {
         Serial.println("[RECOVERED] AHT20 温湿度通信恢复正常");
     }
 
-    // 哈气升温/增湿检测（滞回防抖：T>=28°C 或 H>=75% 触发，回落 T<27°C 且 H<70% 解除）
-    if (!g_envBreath && (t >= 28.0f || h >= 75.0f)) {
+    // 哈气升温/增湿检测（依据 12-25 实测基线 24.2°C/60.4%、哈气 24.6°C/68.2% 标定）
+    if (!g_envBreath && (t >= 26.0f || h >= 66.0f)) {
         g_envBreath = true;
         Serial.printf("[WARN] WARN_ENV_BREATH 检测到哈气升温/增湿 (T=%.1fC H=%.1f%%)\n", t, h);
-    } else if (g_envBreath && (t < 27.0f && h < 70.0f)) {
+    } else if (g_envBreath && (t < 25.2f && h < 63.0f)) {
         g_envBreath = false;
         Serial.printf("[RECOVERED] 温湿度回落正常 (T=%.1fC H=%.1f%%)\n", t, h);
     }
@@ -451,7 +452,9 @@ static void sampleAllSensors(uint32_t now) {
             }
         }
         if (vib > VIB_SHOCK_TH) {
-            Serial.println("[WARN] SHOCK_FILTERED");
+            g_vibG = vib;
+            g_shockHoldUntilMs = now + 2000UL;
+            Serial.printf("[WARN] SHOCK_FILTERED (vib=%.3fg)\n", vib);
         } else {
             g_vibG = vib;
             if (g_vibG >= VIB_ACT_TH) {
@@ -467,29 +470,17 @@ static void sampleAllSensors(uint32_t now) {
         }
     }
 
-    // 3) GM01 光敏（反相亮低暗高：<=250 判强光直射 WARN_LIGHT_GLARE；>=4090 判开路/短路卡死）
+    // 3) GM01 光敏（本组实物为两态开关量：亮≈165 / 暗≈3500；仅高位 >=4090 判开路/卡死，避免正常亮误报强光）
     g_lightRaw = analogRead(PIN_LIGHT_AO);
-    if (g_lightRaw <= 250) {
-        g_glareOkCnt = 0;
+    g_gmGlare = false;
+    if (g_lightRaw < LIGHT_STUCK_HIGH) {
         g_gmErrCnt = 0;
-        if (!g_gmGlare && ++g_glareCnt >= 3) {
-            g_gmGlare = true;
-            Serial.printf("[WARN] WARN_LIGHT_GLARE 检测到强光直射 (%d)\n", g_lightRaw);
-        }
-    } else if (g_lightRaw >= 500 && g_lightRaw <= 4080) {
-        g_glareCnt = 0;
-        g_gmErrCnt = 0;
-        if (g_gmGlare && ++g_glareOkCnt >= RECOVER_COUNT_TH) {
-            g_gmGlare = false;
-            Serial.println("[RECOVERED] GM01 强光直射解除");
-        }
         if (g_gmStuck && ++g_gmOkCnt >= RECOVER_COUNT_TH) {
             g_gmStuck = false;
             Serial.println("[RECOVERED] GM01 光敏读数恢复正常");
         }
-    } else if (g_lightRaw >= LIGHT_STUCK_HIGH) {
+    } else {
         g_gmOkCnt = 0;
-        g_glareCnt = 0;
         if (!g_gmStuck && ++g_gmErrCnt >= 10) {
             g_gmStuck = true;
             Serial.printf("[FAULT] ERR_GM01_STUCK 光敏读数高位卡死 (%d)\n", g_lightRaw);
@@ -642,11 +633,11 @@ static void printStatus(uint32_t now) {
     if (g_jsFault)    addF("ERR_JS01_NACK");
     if (g_jsStuck)    addF("ERR_JS01_STUCK");
     if (g_gmStuck)    addF("ERR_GM01_STUCK");
-    if (g_gmGlare)    addF("WARN_LIGHT_GLARE");
     if (g_zyStuck)    addF("ERR_ZY01_STUCK");
     if (g_ahtFault)   addF("ERR_AHT20_NACK");
     if (g_ahtRange)   addF("ERR_AHT20_RANGE");
     if (g_envBreath)  addF("WARN_ENV_BREATH");
+    if (g_shockHoldUntilMs > 0 && now < g_shockHoldUntilMs) addF("WARN_SHOCK_FILTERED");
     if (firstF) Serial.print("NONE");
 
     Serial.printf(" | zb=%lu", static_cast<unsigned long>(g_zbByteCnt));
