@@ -139,9 +139,55 @@
     .metric-val { font-size: 22px; font-weight: 700; margin: 4px 0 2px; color: #f8fafc; }
     .metric-desc { font-size: 11.5px; color: #9fb0cb; }
     .bar-track {
-      height: 6px; background: #0b1222; border-radius: 4px; overflow: hidden; margin-top: 6px;
+      position: relative;
+      height: 6px; background: #0b1222; border-radius: 4px; overflow: visible; margin-top: 6px;
     }
-    .bar-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s ease; }
+    .bar-fill { height: 100%; width: 0%; border-radius: 4px; background: var(--accent); transition: width 0.2s ease; }
+    .bar-thresh-mark {
+      position: absolute; top: -3px; bottom: -3px; width: 2px;
+      background: #f8fafc; border-radius: 1px; box-shadow: 0 0 6px rgba(248,250,252,0.85);
+      pointer-events: none; left: 35%;
+    }
+
+    /* Prominent Desk Occupancy Banner */
+    .desk-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 14px; border-radius: 12px; margin-bottom: 12px;
+      background: #131f37; border: 1.5px solid #334a73;
+      transition: all 0.25s ease;
+    }
+    .desk-banner.present {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(239, 68, 68, 0.14));
+      border-color: #f59e0b;
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.22);
+    }
+    .desk-banner.empty {
+      background: linear-gradient(135deg, rgba(34, 197, 94, 0.20), rgba(16, 185, 129, 0.10));
+      border-color: #22c55e;
+      box-shadow: 0 0 18px rgba(34, 197, 94, 0.18);
+    }
+    .desk-banner.unknown {
+      background: rgba(51, 65, 85, 0.25);
+      border-color: #64748b;
+    }
+    .desk-banner-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .desk-icon {
+      width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0;
+      display: grid; place-items: center; font-size: 23px;
+      background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(255,255,255,0.12);
+    }
+    .desk-status-title { font-size: 18px; font-weight: 800; letter-spacing: 0.3px; color: #f8fafc; }
+    .desk-banner.present .desk-status-title { color: #fde68a; }
+    .desk-banner.empty .desk-status-title { color: #86efac; }
+    .desk-banner.unknown .desk-status-title { color: #cbd5e1; }
+    .desk-status-sub { font-size: 12px; color: #cbd5e1; margin-top: 2px; }
+    .desk-thresh-ctrl {
+      display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0;
+      font-size: 11.5px; color: #cbd5e1;
+    }
+    .desk-thresh-row { display: flex; align-items: center; gap: 6px; }
+    .desk-thresh-ctrl input[type="range"] { width: 92px; accent-color: #38bdf8; }
+    .desk-thresh-ctrl button { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
 
     /* Waveform */
     #waveCanvas {
@@ -215,6 +261,7 @@
         <canvas id="sceneCanvas" width="840" height="460"></canvas>
         <div class="hud-overlay">
           <div class="state-badge" id="stateBadge">● 当前状态：MONITOR（实时侦测中）</div>
+          <div class="state-badge" id="deskBadge" style="font-weight:700;font-size:12.5px;">桌面检测：等待超声波数据...</div>
           <div class="state-badge" id="envBadge" style="font-weight:500;font-size:12px;">环境提示：等待传感器数据...</div>
         </div>
         <div class="cube-overlay">
@@ -247,6 +294,24 @@
       <div class="card-head">
         <span class="card-title">多传感器实时遥测面板</span>
         <span class="card-sub" id="modeBadge">模式：DEMO</span>
+      </div>
+
+      <!-- High-contrast Desk Presence Detection Banner -->
+      <div class="desk-banner unknown" id="deskBanner">
+        <div class="desk-banner-left">
+          <div class="desk-icon" id="deskIcon">📡</div>
+          <div>
+            <div class="desk-status-title" id="deskStatusTitle">桌面检测：等待回波...</div>
+            <div class="desk-status-sub" id="deskStatusSub">根据 CS01 实时距离与判定阈值自动区分有无物品</div>
+          </div>
+        </div>
+        <div class="desk-thresh-ctrl">
+          <span>阈值：<strong id="deskThreshVal" style="color:#f8fafc;">35</strong> cm（≤ 有物）</span>
+          <div class="desk-thresh-row">
+            <input type="range" id="deskThreshSlider" min="8" max="120" step="1" value="35" oninput="setDeskThreshold(this.value)">
+            <button onclick="calibrateEmptyDesk()" title="将当前空桌距离减去 8cm 设为判定阈值">设为当前空桌</button>
+          </div>
+        </div>
       </div>
 
       <div class="metrics-grid">
@@ -282,7 +347,10 @@
           <div class="metric-label"><span>CS01 超声波测距</span><span id="distTag">实时</span></div>
           <div class="metric-val" id="valDist">-1.0 cm</div>
           <div class="metric-desc" id="descDist">脉宽: 0 us（默认轮询 GPIO4/5）</div>
-          <div class="bar-track"><div class="bar-fill" id="barDist"></div></div>
+          <div class="bar-track">
+            <div class="bar-fill" id="barDist"></div>
+            <div class="bar-thresh-mark" id="barDistThresh" title="有物/空桌判定阈值"></div>
+          </div>
         </div>
 
         <div class="metric">
@@ -366,6 +434,60 @@
   // 本组 GM01 实测极性：亮=低电平(数值小)，暗=高电平(数值大)
   function isLightDark(raw) { return raw > 2000; }
   function lightBrightness(raw) { return Math.max(0, Math.min(1, (4095 - raw) / 4095)); }
+
+  // 桌面有无物品实时判定（带 ±3cm 滞回防抖，阈值保存在浏览器 localStorage）
+  let deskThresholdCm = Number(localStorage.getItem("deskguard_thresh_cm")) || 35;
+  let lastDeskState = "UNKNOWN";
+  const DESK_HYST_CM = 3;
+
+  function setDeskThreshold(val) {
+    const v = Math.max(8, Math.min(120, Math.round(Number(val) || 35)));
+    deskThresholdCm = v;
+    localStorage.setItem("deskguard_thresh_cm", String(v));
+    const sl = document.getElementById("deskThreshSlider");
+    if (sl && Number(sl.value) !== v) sl.value = String(v);
+    const lbl = document.getElementById("deskThreshVal");
+    if (lbl) lbl.textContent = String(v);
+    const mark = document.getElementById("barDistThresh");
+    if (mark) mark.style.left = `${Math.min(99, Math.max(1, (v / 100) * 100))}%`;
+    updateUI();
+  }
+
+  function calibrateEmptyDesk() {
+    const d = effectiveData();
+    if (d.dist_cm >= 15) {
+      const next = Math.max(8, Math.min(120, Math.round(d.dist_cm - 8)));
+      setDeskThreshold(next);
+      appendLog(`[CAL] 已按当前空桌距离 ${d.dist_cm.toFixed(1)}cm 自动设定有物阈值: <= ${next}cm`);
+    } else {
+      appendLog(`[CAL] 当前距离 ${d.dist_cm.toFixed(1)}cm 过近或无效，请清空桌面并确保 >= 15cm 后再标定`);
+    }
+  }
+
+  function getDeskPresence(d) {
+    const cm = d.dist_cm;
+    if (cm === null || cm === undefined || cm < 2.0) {
+      lastDeskState = "UNKNOWN";
+      return { state: "UNKNOWN", cm, thresh: deskThresholdCm, label: "无有效回波" };
+    }
+    let st = lastDeskState;
+    if (lastDeskState === "PRESENT") {
+      st = (cm > deskThresholdCm + DESK_HYST_CM) ? "EMPTY" : "PRESENT";
+    } else if (lastDeskState === "EMPTY") {
+      st = (cm <= deskThresholdCm - DESK_HYST_CM) ? "PRESENT" : "EMPTY";
+    } else {
+      st = (cm <= deskThresholdCm) ? "PRESENT" : "EMPTY";
+    }
+    lastDeskState = st;
+    if (st === "PRESENT") {
+      const moving = d.vib_g >= 0.08;
+      return {
+        state: "PRESENT", cm, thresh: deskThresholdCm,
+        label: moving ? "桌上有物品（伴随微动）" : "桌上有物品（静止）",
+      };
+    }
+    return { state: "EMPTY", cm, thresh: deskThresholdCm, label: "桌面空置（无物品）" };
+  }
 
   const vibHistory = new Array(90).fill(0);
   const noiseHistory = new Array(90).fill(0);
@@ -472,6 +594,47 @@
     document.getElementById("envBadge").textContent =
       "微环境：" + (envMsgs.length ? envMsgs.join(" / ") : "光照、温湿度与声学环境良好");
 
+    // 同步桌面有无物品高亮横幅与 HUD 标签
+    const desk = getDeskPresence(d);
+    const deskBanner = document.getElementById("deskBanner");
+    const deskIcon = document.getElementById("deskIcon");
+    const deskTitle = document.getElementById("deskStatusTitle");
+    const deskSub = document.getElementById("deskStatusSub");
+    const deskBadge = document.getElementById("deskBadge");
+    const threshLbl = document.getElementById("deskThreshVal");
+    const threshSl = document.getElementById("deskThreshSlider");
+    const threshMark = document.getElementById("barDistThresh");
+    if (threshLbl) threshLbl.textContent = String(deskThresholdCm);
+    if (threshSl && Number(threshSl.value) !== deskThresholdCm) threshSl.value = String(deskThresholdCm);
+    if (threshMark) threshMark.style.left = `${Math.min(99, Math.max(1, (deskThresholdCm / 100) * 100))}%`;
+
+    deskBanner.classList.remove("present", "empty", "unknown");
+    if (desk.state === "PRESENT") {
+      deskBanner.classList.add("present");
+      deskIcon.textContent = "📦";
+      deskTitle.textContent = "桌面状态：有物品";
+      deskSub.textContent = `CS01 测距 ${d.dist_cm.toFixed(1)} cm ≤ 阈值 ${desk.thresh} cm · ${d.vib_g >= 0.08 ? "检测到活动微振" : "物体处于静止状态"}`;
+      deskBadge.textContent = `📦 桌上有物品 · ${d.dist_cm.toFixed(1)} cm (≤ ${desk.thresh}cm)`;
+      deskBadge.style.borderColor = "#f59e0b";
+      deskBadge.style.color = "#fde68a";
+    } else if (desk.state === "EMPTY") {
+      deskBanner.classList.add("empty");
+      deskIcon.textContent = "✅";
+      deskTitle.textContent = "桌面状态：空桌面（无物品）";
+      deskSub.textContent = `CS01 测距 ${d.dist_cm.toFixed(1)} cm > 阈值 ${desk.thresh} cm · 当前座位可正常使用`;
+      deskBadge.textContent = `✅ 桌面空置 · ${d.dist_cm.toFixed(1)} cm (> ${desk.thresh}cm)`;
+      deskBadge.style.borderColor = "#22c55e";
+      deskBadge.style.color = "#86efac";
+    } else {
+      deskBanner.classList.add("unknown");
+      deskIcon.textContent = "⚠️";
+      deskTitle.textContent = "桌面状态：无有效回波";
+      deskSub.textContent = `CS01 读数 ${d.dist_cm.toFixed(1)} cm（处于 <2cm 盲区或暂无回波）`;
+      deskBadge.textContent = `⚠️ 无有效回波 (${d.dist_cm.toFixed(1)} cm)`;
+      deskBadge.style.borderColor = "#64748b";
+      deskBadge.style.color = "#cbd5e1";
+    }
+
     updatePeaks(d);
     document.getElementById("jsStatusTag").textContent = d.js_online ? "ONLINE" : "OFFLINE";
     document.getElementById("jsStatusTag").style.color = d.js_online ? "#22c55e" : "#ef4444";
@@ -520,13 +683,14 @@
     const distValEl = document.getElementById("valDist");
     const distDescEl = document.getElementById("descDist");
     if (d.dist_cm >= 2.0) {
-      distTagEl.textContent = `${distSrc} · 有效`;
-      distTagEl.style.color = "#22c55e";
+      const isObj = desk.state === "PRESENT";
+      distTagEl.textContent = isObj ? `有物 · ${distSrc}` : `空桌 · ${distSrc}`;
+      distTagEl.style.color = isObj ? "#f59e0b" : "#22c55e";
       distValEl.textContent = `${d.dist_cm.toFixed(1)} cm`;
-      distValEl.style.color = "#f8fafc";
-      distDescEl.textContent = `来源: ${distSrc} · 脉宽: ${distUs} us`;
+      distValEl.style.color = isObj ? "#fde68a" : "#86efac";
+      distDescEl.textContent = `来源: ${distSrc} · 脉宽: ${distUs} us · 阈值 ${desk.thresh}cm`;
       document.getElementById("barDist").style.width = `${Math.min(100, (d.dist_cm / 100) * 100)}%`;
-      document.getElementById("barDist").style.background = "#38bdf8";
+      document.getElementById("barDist").style.background = isObj ? "#f59e0b" : "#22c55e";
     } else if (d.dist_cm >= 0) {
       distTagEl.textContent = `${distSrc} · 毛刺(<2cm)`;
       distTagEl.style.color = "#f59e0b";
@@ -637,11 +801,98 @@
     // Desk tabletop
     drawBox(deskX, deskY, 82, 210, 125, 12, "#334155", "#1e293b", "#0f172a", "#475569");
 
-    // ---- 4. Book on Desk (when STUDYING / AWAY_TIMER / OCCUPY_ALERT) ----
-    if (d.fsm_state !== "IDLE") {
-      drawBox(-45, -20, 94, 58, 42, 8, "#f8fafc", "#cbd5e1", "#94a3b8", "#64748b");
-      // Book spine accent
-      drawBox(-45, -20, 94, 8, 42, 8.5, "#3b82f6", "#1d4ed8", "#1e40af");
+    // ---- 4. Desk Object Presence (directly driven by real CS01 distance!) ----
+    const desk = getDeskPresence(d);
+    const hasRealObject = desk.state === "PRESENT";
+    const isEmptyDesk = desk.state === "EMPTY";
+    const beamFrom = iso(48, -46, 106);
+    const beamToBook = iso(-10, -4, 98);
+    const beamToFar = iso(-72, 16, 96);
+
+    if (hasRealObject) {
+      // Glowing target zone ring on tabletop beneath book
+      const [bzx, bzy] = iso(-16, 1, 94.5);
+      const pulse = 0.72 + 0.28 * Math.sin(tMs * 0.006);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(bzx, bzy, 56, 26, 0.02, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(245, 158, 11, ${0.18 * pulse})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(245, 158, 11, ${0.75 * pulse})`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+
+      // Solid 3D book + notebook on desk
+      drawBox(-45, -20, 94, 58, 42, 9, "#fef3c7", "#fcd34d", "#d97706", "#b45309");
+      drawBox(-45, -20, 94, 9, 42, 9.5, "#f59e0b", "#d97706", "#b45309");
+      // Second thin sheet/book on top
+      drawBox(-32, -14, 103, 40, 28, 4, "#f8fafc", "#cbd5e1", "#94a3b8", "#64748b");
+
+      // Ultrasonic detection cone beam hitting the book
+      ctx.save();
+      const coneGrad = ctx.createLinearGradient(beamFrom[0], beamFrom[1], beamToBook[0], beamToBook[1]);
+      coneGrad.addColorStop(0, "rgba(245, 158, 11, 0.45)");
+      coneGrad.addColorStop(1, "rgba(245, 158, 11, 0.06)");
+      ctx.beginPath();
+      ctx.moveTo(beamFrom[0], beamFrom[1]);
+      ctx.lineTo(beamToBook[0] - 8, beamToBook[1] - 12);
+      ctx.lineTo(beamToBook[0] + 10, beamToBook[1] + 12);
+      ctx.closePath();
+      ctx.fillStyle = coneGrad;
+      ctx.fill();
+
+      // Crisp floating label above book
+      ctx.font = "bold 12px 'Microsoft YaHei', sans-serif";
+      ctx.fillStyle = "#fde68a";
+      ctx.textAlign = "center";
+      ctx.fillText(`📦 有物品 · ${d.dist_cm.toFixed(1)} cm`, bzx, bzy - 32);
+      ctx.restore();
+    } else if (isEmptyDesk) {
+      // Dashed clean "empty desk" detection area
+      const [bzx, bzy] = iso(-16, 1, 94.5);
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.ellipse(bzx, bzy, 52, 23, 0.02, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(34, 197, 94, 0.08)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(34, 197, 94, 0.70)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Long green ultrasonic clear scan ray
+      ctx.strokeStyle = "rgba(34, 197, 94, 0.55)";
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(beamFrom[0], beamFrom[1]);
+      ctx.lineTo(beamToFar[0], beamToFar[1]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "bold 12px 'Microsoft YaHei', sans-serif";
+      ctx.fillStyle = "#86efac";
+      ctx.textAlign = "center";
+      ctx.fillText(`✅ 空桌面 · ${d.dist_cm.toFixed(1)} cm`, bzx, bzy + 4);
+      ctx.restore();
+    } else {
+      // Translucent dashed ghost outline when sensor has no valid echo
+      const [bzx, bzy] = iso(-16, 1, 94.5);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.ellipse(bzx, bzy, 46, 20, 0.02, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
+      ctx.fillStyle = "#94a3b8";
+      ctx.textAlign = "center";
+      ctx.fillText("⚠ 无有效回波", bzx, bzy + 4);
+      ctx.restore();
     }
 
     // ---- 4.5. 2.5D Articulated Desk Lamp (turns on warm light when dark / WARN_LIGHT) ----
