@@ -586,12 +586,10 @@
     updateUI();
   }
 
-  function shouldFillLight(d, desk, darkNow) {
-    if (d.warn_light) return true;
-    if (!darkNow) return false;
-    // 空桌且无人（IDLE 或桌面空置且无活动微振）时，偏暗也不补光（节能）
-    const emptyAndNoUser = (d.fsm_state === "IDLE") || (desk.state === "EMPTY" && (d.vib_g || 0) < 0.08);
-    return !emptyAndNoUser;
+  function shouldFillLight(d, _desk, darkNow) {
+    // 只有在座有人（STUDYING）且偏暗/护眼提醒时才补光；空桌无人、有物暂离、有物占座均节能不补光
+    if (d.fsm_state !== "STUDYING") return false;
+    return Boolean(darkNow || d.warn_light);
   }
 
   function noise_high(d) { return d.noise_p2p > NOISE_LOUD_TH; }
@@ -799,7 +797,7 @@
     const fillLightOn = shouldFillLight(d, desk, darkNow);
     if (noise_high(d)) envMsgs.push("周围偏吵");
     if (d.temp_c !== null && d.temp_c >= 28) envMsgs.push("温度偏高");
-    if (darkNow) envMsgs.push(fillLightOn ? "偏暗（台灯已补光）" : "偏暗（空桌无人，不补光）");
+    if (darkNow) envMsgs.push(fillLightOn ? "偏暗（台灯已补光）" : "偏暗（当前无人，不补光）");
     document.getElementById("envBadge").textContent =
       "微环境：" + (envMsgs.length ? envMsgs.join(" / ") : "光照、温湿度与声学环境良好");
 
@@ -867,7 +865,7 @@
     document.getElementById("lightTag").style.color = fillLightOn ? "#06b6d4" : (darkNow ? "#f59e0b" : "#22c55e");
     document.getElementById("valLight").textContent = `${darkNow ? "偏暗" : "明亮"} (${d.light_raw})`;
     document.getElementById("descLight").textContent =
-      fillLightOn ? "高电平/遮暗 → 台灯自动补光" : (darkNow ? "空桌无人 → 节能不补光" : "低电平/有光 → 光照充足");
+      fillLightOn ? "高电平/遮暗 → 台灯自动补光" : (darkNow ? "当前无人（空桌/暂离/占座）→ 不补光" : "低电平/有光 → 光照充足");
     document.getElementById("barLight").style.width = `${brightPct}%`;
     document.getElementById("barLight").style.background = darkNow ? "#f59e0b" : "#22c55e";
 
@@ -1112,7 +1110,7 @@
       ctx.restore();
     }
 
-    // ---- 4.5. 2.5D Articulated Desk Lamp (off when empty desk & nobody seated) ----
+    // ---- 4.5. 2.5D Articulated Desk Lamp (ON only when STUDYING & dark/WARN_LIGHT) ----
     const lampOn = shouldFillLight(d, desk, darkNow);
     const lampBase = iso(-78, -62, 95);
     const lampTopBase = iso(-78, -62, 102);
@@ -1211,7 +1209,7 @@
     ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
     ctx.fillStyle = lampOn ? "#fde047" : "#64748b";
     ctx.textAlign = "center";
-    ctx.fillText(lampOn ? "台灯 · 补光中" : (darkNow ? "台灯 · 待机（空桌节能）" : "台灯 · 待机"), lampHead[0] + 6, lampHead[1] - 24);
+    ctx.fillText(lampOn ? "台灯 · 补光中" : (darkNow ? "台灯 · 待机（无人节能）" : "台灯 · 待机"), lampHead[0] + 6, lampHead[1] - 24);
     ctx.textAlign = "left";
 
     // ---- 5. DeskGuard Terminal & WS2812 Glow Ring (positioned LEFT of the book, clear of thermo-hygrometer) ----
