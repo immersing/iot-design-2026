@@ -434,7 +434,7 @@
           </div>
           <div class="sim-item">
             <label><span>模拟噪音 P2P</span><span id="simNoiseTxt">220</span></label>
-            <input type="range" min="0" max="2500" step="10" value="220" oninput="simData.noise_p2p=parseInt(this.value);document.getElementById('simNoiseTxt').textContent=this.value;">
+            <input type="range" min="0" max="4095" step="10" value="220" oninput="simData.noise_p2p=parseInt(this.value);document.getElementById('simNoiseTxt').textContent=this.value;">
           </div>
           <div class="sim-item">
             <label><span>模拟桌面距离 (cm)</span><span id="simDistTxt">45</span></label>
@@ -558,21 +558,31 @@
   const vibHistory = new Array(90).fill(0);
   const noiseHistory = new Array(90).fill(0);
   let lastLoudMs = 0;  // 拍手/喧哗峰值保持 1.4s，便于肉眼看清静音气泡
-  let noiseBaseP2P = Number(localStorage.getItem("deskguard_noise_base")) || 660;
-  let NOISE_TALK_TH = Math.round(noiseBaseP2P * 1.18);   // 当前基线约 660 -> 779 起黄波
-  let NOISE_LOUD_TH = Math.round(noiseBaseP2P * 1.44);   // 当前基线约 660 -> 950 红浪+静音气泡
-  let NOISE_SCALE_MAX = Math.max(1500, Math.round(noiseBaseP2P * 3.0));
+  const NOISE_BASE_KEY = "deskguard_noise_base_v2";
+  const DEFAULT_NOISE_BASE = 3650;
+  let noiseBaseP2P = DEFAULT_NOISE_BASE;
+  let NOISE_TALK_TH = 3950;
+  let NOISE_LOUD_TH = 4060;
+  let NOISE_SCALE_MAX = 4095;
+
+  function applyNoiseBase(baseVal) {
+    const b = Math.max(120, Math.min(3950, Math.round(baseVal || DEFAULT_NOISE_BASE)));
+    noiseBaseP2P = b;
+    const rawTalk = Math.max(b + 170, Math.round(b * 1.18));
+    const rawLoud = Math.max(b + 310, Math.round(b * 1.44));
+    NOISE_TALK_TH = Math.min(3950, rawTalk);
+    NOISE_LOUD_TH = Math.min(4060, Math.max(NOISE_TALK_TH + 80, rawLoud));
+    NOISE_SCALE_MAX = Math.min(4095, Math.max(1500, Math.round(b * 3.0)));
+  }
+
+  applyNoiseBase(Number(localStorage.getItem(NOISE_BASE_KEY)) || DEFAULT_NOISE_BASE);
 
   function calibrateNoiseBase() {
     const d = effectiveData();
-    const b = Math.max(120, Math.min(2000, Math.round(d.noise_p2p || 660)));
-    noiseBaseP2P = b;
-    NOISE_TALK_TH = Math.round(b * 1.18);
-    NOISE_LOUD_TH = Math.round(b * 1.44);
-    NOISE_SCALE_MAX = Math.max(1500, Math.round(b * 3.0));
-    localStorage.setItem("deskguard_noise_base", String(b));
+    applyNoiseBase(d.noise_p2p || DEFAULT_NOISE_BASE);
+    localStorage.setItem(NOISE_BASE_KEY, String(noiseBaseP2P));
     lastLoudMs = 0;
-    appendLog(`[CAL] ZY01 安静基线已校准为 ${b}（黄波 ≥${NOISE_TALK_TH}，红浪 >${NOISE_LOUD_TH}，满量程 ${NOISE_SCALE_MAX}）`);
+    appendLog(`[CAL] ZY01 安静基线已校准为 ${noiseBaseP2P}（黄波 ≥${NOISE_TALK_TH}，红浪 >${NOISE_LOUD_TH}，满量程 ${NOISE_SCALE_MAX}）`);
     updateUI();
   }
 
@@ -1450,7 +1460,7 @@
     ctx.setLineDash([]);
     ctx.font = "10.5px Consolas, 'Microsoft YaHei', sans-serif";
     ctx.fillStyle = "rgba(252, 165, 165, 0.85)";
-    ctx.fillText(`偏吵阈值 ${NOISE_LOUD_TH}`, 8, thY - 4);
+    ctx.fillText(`偏吵阈值 ${NOISE_LOUD_TH}`, 8, thY < 16 ? thY + 12 : thY - 4);
     ctx.restore();
 
     const drawLine = (arr, maxVal, color) => {
